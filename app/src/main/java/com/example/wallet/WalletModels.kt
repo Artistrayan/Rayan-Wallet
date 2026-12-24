@@ -21,7 +21,8 @@ data class WalletAccount(
     val derivationIndex: Int,
     val address: String,
     val isActive: Boolean,
-    val createdAtMillis: Long
+    val createdAtMillis: Long,
+    val isWatchOnly: Boolean = false
 )
 
 data class ColdWallet(
