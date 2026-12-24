@@ -487,6 +487,9 @@ private fun RayanWalletApp(
                     onCreateAccount = { name -> vm.createNextAccount(name) {} },
                     onSwitchAccount = { vm.switchAccount(it) },
                     onRenameAccount = { id, newName -> vm.renameAccount(id, newName) },
+                    onImportWatchOnlyAddress = { name, address, onResult ->
+                        vm.importWatchOnlyAddress(name, address, onResult)
+                    },
                     onBack = { navController.popBackStack() }
                 )
             }
