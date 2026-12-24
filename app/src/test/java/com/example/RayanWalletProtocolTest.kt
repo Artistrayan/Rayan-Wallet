@@ -26,6 +26,8 @@ import com.example.walletcore.TronTransactionCodec
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -57,6 +59,26 @@ class RayanWalletProtocolTest {
         SecureStorage.cryptoProvider = DefaultCryptoProvider
     }
 
+    @Test
+    fun `Replay nonce claim permits exactly one concurrent signer`() {
+        val store = com.example.qr.InMemoryReplayNonceStore()
+        val ready = CountDownLatch(24)
+        val start = CountDownLatch(1)
+        val winners = AtomicInteger(0)
+        val workers = (0 until 24).map {
+            Thread {
+                ready.countDown()
+                start.await()
+                if (store.claim("nonce-unique-001", "txid-unique-001", System.currentTimeMillis())) {
+                    winners.incrementAndGet()
+                }
+            }.apply { start() }
+        }
+        ready.await()
+        start.countDown()
+        workers.forEach { it.join() }
+        assertEquals(1, winners.get())
+    }
     @Test
     fun `Keccak256 matches official empty input vector`() {
         val hash = TronCryptoUtils.keccak256(ByteArray(0))
