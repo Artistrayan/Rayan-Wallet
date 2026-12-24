@@ -121,6 +121,21 @@ class SecurityArchitectureTest {
     }
 
     @Test
+    fun `AEGIS gate failure locks the session and blocks transaction and message signing`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val auth = LocalAuthManager(context)
+        auth.setTemporarySeed(ByteArray(64) { 4 })
+        auth.setupPin("246810")
+        assertFalse(auth.isLocked.value)
+
+        val signer = OfflineSigner(auth) { Result.failure(SecurityException("test threat")) }
+        assertTrue(signer.signDecodedTransaction("00").isFailure)
+        assertTrue(auth.isLocked.value)
+        assertNull(auth.getSessionSeed())
+        assertTrue(signer.signChallenge("challenge".toByteArray()).isFailure)
+    }
+
+    @Test
     fun `Corrupted storage fails closed`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val auth = LocalAuthManager(context)
