@@ -194,12 +194,15 @@ fun AccountManagementScreen(
     onCreateAccount: (String) -> Unit,
     onSwitchAccount: (Long) -> Unit,
     onRenameAccount: (Long, String) -> Unit,
+    onImportWatchOnlyAddress: (String, String, (Result<WalletAccount>) -> Unit) -> Unit,
     onBack: () -> Unit
 ) {
     val s = LocalWalletStrings.current
-    var newAccountName by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<WalletAccount?>(null) }
     var renameInput by remember { mutableStateOf("") }
+    var vaultName by remember { mutableStateOf("Rayan Vault") }
+    var vaultAddress by remember { mutableStateOf("") }
+    var importMessage by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -223,10 +226,15 @@ fun AccountManagementScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(acc.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onBackground)
                                 if (acc.isActive) StatusPill("ACTIVE", BadgeTone.GOLD)
+                                if (acc.isWatchOnly) StatusPill("VAULT · WATCH ONLY", BadgeTone.EMERALD)
                             }
                             MonoText(TronAddress.shortened(acc.address), fontSizeSp = 12)
                             Text(
-                                text = TronBip44.derivationPath(acc.derivationIndex),
+                                text = if (acc.isWatchOnly) {
+                                    "Private key remains in Rayan Vault; this app stores only the public address."
+                                } else {
+                                    TronBip44.derivationPath(acc.derivationIndex)
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -242,23 +250,44 @@ fun AccountManagementScreen(
             }
 
             VaultCard {
-                Text("Derive Next TRON Address", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(8.dp))
+                Text("Import Rayan Vault Address", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    "Watch-only account. The private key stays inside the separate Vault app; this Wallet stores only the public TRON address.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 OutlinedTextField(
-                    value = newAccountName,
-                    onValueChange = { newAccountName = it },
-                    label = { Text("Account Name (Optional)") },
+                    value = vaultName,
+                    onValueChange = { vaultName = it.take(32) },
+                    label = { Text("Account name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = vaultAddress,
+                    onValueChange = { vaultAddress = it.trim() },
+                    label = { Text("Vault TRON address") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 GoldPrimaryButton(
-                    text = "Add Account",
+                    text = "Import watch-only address",
+                    enabled = TronAddress.isValidBase58Address(vaultAddress.trim()),
                     onClick = {
-                        onCreateAccount(newAccountName)
-                        newAccountName = ""
+                        importMessage = null
+                        onImportWatchOnlyAddress(vaultName, vaultAddress) { result ->
+                            result.onSuccess {
+                                importMessage = "Vault address imported and selected."
+                                vaultAddress = ""
+                            }.onFailure {
+                                importMessage = it.message ?: "Address import failed."
+                            }
+                        }
                     }
                 )
+                importMessage?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
