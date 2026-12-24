@@ -20,7 +20,18 @@ data class SignedTransactionResult(
  * Real offline SECP256K1 transaction & challenge signer.
  * CRITICAL ISOLATION RULE: NEVER import anything from com.example.networking or com.example.hot.
  */
-class OfflineSigner(private val authManager: LocalAuthManager) {
+class OfflineSigner(
+    private val authManager: LocalAuthManager,
+    private val signingGate: () -> Result<Unit> = { Result.success(Unit) }
+) {
+    private fun enforceAegisGate(): Result<Unit> {
+        val result = signingGate()
+        if (result.isFailure) {
+            authManager.lockApp()
+            return Result.failure(result.exceptionOrNull() ?: SecurityException("AEGIS denied private-key operation"))
+        }
+        return Result.success(Unit)
+    }
 
     fun signDecodedTransaction(
         rawDataHex: String,
@@ -29,6 +40,7 @@ class OfflineSigner(private val authManager: LocalAuthManager) {
         if (authManager.isLocked.value) {
             return Result.failure(IllegalStateException("Wallet is locked"))
         }
+        enforceAegisGate().getOrElse { return Result.failure(it) }
 
         val decoded = TronTransactionCodec.decodeRawData(rawDataHex)
             .getOrElse { return Result.failure(it) }
@@ -78,6 +90,7 @@ class OfflineSigner(private val authManager: LocalAuthManager) {
         if (authManager.isLocked.value) {
             return Result.failure(IllegalStateException("Wallet is locked"))
         }
+        enforceAegisGate().getOrElse { return Result.failure(it) }
         val seed = authManager.getSessionSeed()
             ?: return Result.failure(IllegalStateException("Session seed unavailable"))
 
