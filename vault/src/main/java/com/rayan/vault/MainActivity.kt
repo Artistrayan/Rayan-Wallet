@@ -28,7 +28,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +39,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.qr.QrProtocol
 import com.example.walletcore.TronTransactionCodec
 import com.google.zxing.BarcodeFormat
@@ -48,6 +52,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        window.decorView.filterTouchesWhenObscured = true
         vaultStore = VaultSecureStore(applicationContext)
         setContent { MaterialTheme { Surface { VaultScreen(vaultStore) } } }
     }
@@ -74,6 +79,25 @@ private fun VaultScreen(store: VaultSecureStore) {
     var error by remember { mutableStateOf<String?>(null) }
     var approval by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf<String?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                store.lock()
+                store.clearDraft()
+                pin = ""
+                recoveryPhrase = ""
+                backupConfirmed = false
+                requestPayload = ""
+                review = null
+                approval = false
+                error = null
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -82,6 +106,9 @@ private fun VaultScreen(store: VaultSecureStore) {
         Text("RAYAN VAULT", style = MaterialTheme.typography.headlineMedium)
         Text("Isolated offline signer · TRON Nile testnet")
         Text("This app has no network permission. Mainnet signing is disabled.")
+        Text(
+            "Important: TRON transaction signatures do not cryptographically bind a chain ID. An offline Vault cannot independently prove the source chain from an unsigned payload. Use only Nile testnet here; never approve real-value transactions."
+        )
 
         if (!store.hasWallet()) {
             val currentDraft = draft
