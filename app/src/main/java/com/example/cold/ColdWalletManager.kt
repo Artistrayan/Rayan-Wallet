@@ -74,20 +74,21 @@ class ColdWalletManager(
             return Result.failure(IllegalStateException("Wallet is locked"))
         }
 
-        if (replayStore.hasSeen(reviewPackage.envelope.nonce, reviewPackage.envelope.txIdHex)) {
-            return Result.failure(IllegalStateException("Replay blocked: transaction already signed"))
+        // Reserve before signing to prevent concurrent requests from signing the same
+        // nonce/txID pair. A failed attempt consumes the envelope by design (fail closed).
+        if (!replayStore.claim(
+                reviewPackage.envelope.nonce,
+                reviewPackage.envelope.txIdHex,
+                System.currentTimeMillis()
+            )
+        ) {
+            return Result.failure(IllegalStateException("Replay blocked: transaction already claimed"))
         }
 
         val signed = offlineSigner.signDecodedTransaction(
             rawDataHex = reviewPackage.envelope.rawDataHex,
             addressIndex = addressIndex
         ).getOrElse { return Result.failure(it) }
-
-        replayStore.markSeen(
-            nonce = reviewPackage.envelope.nonce,
-            txId = reviewPackage.envelope.txIdHex,
-            timestampMillis = System.currentTimeMillis()
-        )
 
         return QrProtocol.encodeSignedEnvelope(
             networkId = reviewPackage.envelope.networkId,
