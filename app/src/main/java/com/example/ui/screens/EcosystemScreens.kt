@@ -20,6 +20,8 @@ import com.example.cold.ColdReviewPackage
 import com.example.crypto.AmountMath
 import com.example.crypto.TronAddress
 import com.example.dapp.DAppSecurityAnalyzer
+import com.example.ui.WalletConnectRequestReview
+import com.reown.walletkit.client.Wallet
 import com.example.hardware.LedgerAdapter
 import com.example.market.EscrowValidationResult
 import com.example.market.SignedMarketAuthResponse
@@ -34,16 +36,25 @@ import com.example.wallet.WalletOperationMode
 
 @Composable
 fun DAppConnectScreen(
-    onConnectSession: (topic: String, name: String, url: String) -> Unit,
+    relayConfigured: Boolean,
+    connectionState: String,
+    lastError: String?,
+    pendingProposal: Wallet.Model.SessionProposal?,
+    proposalVerification: Wallet.Model.VerifyContext?,
+    requestReview: WalletConnectRequestReview?,
+    onPair: (String, (Result<Unit>) -> Unit) -> Unit,
+    onApproveProposal: ((Result<Unit>) -> Unit) -> Unit,
+    onRejectProposal: ((Result<Unit>) -> Unit) -> Unit,
+    onApproveRequest: ((Result<Unit>) -> Unit) -> Unit,
+    onRejectRequest: ((Result<Unit>) -> Unit) -> Unit,
+    onClearError: () -> Unit,
     onOpenConnected: () -> Unit
 ) {
     val s = LocalWalletStrings.current
     var wcUri by remember { mutableStateOf("") }
-    var dappUrl by remember { mutableStateOf("") }
-    var dappName by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
-    val relayReady = remember { DAppSecurityAnalyzer.isRelayConfigured() }
+    var busy by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -54,65 +65,173 @@ fun DAppConnectScreen(
     ) {
         Text(s.dappTitle, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
 
-        if (!relayReady) {
-            SecurityNoticeBanner(
-                text = "WalletConnect v2 cloud relay requires WALLETCONNECT_PROJECT_ID in AI Studio Secrets. URI validation and session controls remain active."
-            )
-        }
-
         VaultCard {
-            Text("Pair via WalletConnect v2 URI", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("WalletConnect v2", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                StatusPill(
+                    text = if (relayConfigured) connectionState.uppercase() else "NOT CONFIGURED",
+                    tone = if (relayConfigured) BadgeTone.GOLD else BadgeTone.NEUTRAL
+                )
+            }
+            if (!relayConfigured) {
+                Spacer(Modifier.height(8.dp))
+                SecurityNoticeBanner(
+                    text = "Add WALLETCONNECT_PROJECT_ID in AI Studio Secrets. The wallet will then initialize the official Reown relay client."
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Connect to a TRON DApp by pasting its WalletConnect v2 URI. The DApp identity and requested permissions will be read from the actual WalletConnect session proposal and its Verify status; they are not entered manually.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = wcUri,
-                onValueChange = { wcUri = it; feedback = null },
+                onValueChange = { wcUri = it; feedback = null; onClearError() },
                 label = { Text("wc:...@2?relay-protocol=irn") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("dapp_wc_uri_input")
             )
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = dappName,
-                onValueChange = { dappName = it },
-                label = { Text("DApp Name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = dappUrl,
-                onValueChange = { dappUrl = it },
-                label = { Text("Origin URL (https://...)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
             Spacer(Modifier.height(12.dp))
             GoldPrimaryButton(
-                text = "Validate & Save Pairing",
+                text = if (busy) "Connecting…" else "Connect DApp",
+                enabled = relayConfigured && !busy && wcUri.isNotBlank(),
                 onClick = {
-                    val uriRes = DAppSecurityAnalyzer.parseWalletConnectUri(wcUri)
-                    if (uriRes.isFailure) {
-                        isError = true
-                        feedback = uriRes.exceptionOrNull()?.message
-                    } else if (!DAppSecurityAnalyzer.validateDAppUrl(dappUrl)) {
-                        isError = true
-                        feedback = "Only HTTPS DApp origins are allowed."
-                    } else {
-                        val info = uriRes.getOrThrow()
-                        onConnectSession(info.topic, dappName.ifBlank { "Verified DApp" }, dappUrl.trim())
-                        isError = false
-                        feedback = "Pairing validated and stored locally (approval required per request)."
-                        wcUri = ""
+                    busy = true
+                    onPair(wcUri) { result ->
+                        busy = false
+                        result.onSuccess {
+                            feedback = "Pairing request sent. Review the DApp permissions when they arrive."
+                            isError = false
+                            wcUri = ""
+                        }.onFailure {
+                            feedback = it.message ?: "WalletConnect pairing failed."
+                            isError = true
+                        }
                     }
                 }
             )
         }
 
+        lastError?.let {
+            SecurityNoticeBanner(text = it, isCritical = true)
+        }
         feedback?.let {
             SecurityNoticeBanner(text = it, isCritical = isError)
         }
 
         GraphiteSecondaryButton(text = s.connectedDapps, onClick = onOpenConnected)
+    }
+
+    pendingProposal?.let { proposal ->
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text("Approve DApp connection?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(proposal.name.ifBlank { "Unknown DApp" }, style = MaterialTheme.typography.titleMedium)
+                    Text(proposal.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    if (proposal.description.isNotBlank()) Text(proposal.description, style = MaterialTheme.typography.bodySmall)
+                    Text("Requested namespaces: " + proposal.requiredNamespaces.keys.joinToString(), style = MaterialTheme.typography.bodySmall)
+                    Text("WalletConnect verification: " + (proposalVerification?.validation?.name ?: "UNKNOWN"), style = MaterialTheme.typography.bodySmall)
+                    if (proposalVerification?.validation != Wallet.Model.Validation.VALID || proposalVerification?.isScam == true) {
+                        SecurityNoticeBanner(text = "This DApp is not fully verified by WalletConnect. Review its origin carefully before connecting.")
+                    }
+                    proposal.requiredNamespaces["tron"]?.let { ns ->
+                        Text("TRON chains: " + (ns.chains ?: emptyList()).joinToString(), style = MaterialTheme.typography.bodySmall)
+                        Text("Methods: " + ns.methods.joinToString(), style = MaterialTheme.typography.bodySmall)
+                    }
+                    SecurityNoticeBanner(text = "Connection approval shares the selected public TRON address and grants the listed signing methods. Every signature still requires a separate confirmation.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    busy = true
+                    onApproveProposal { result ->
+                        busy = false
+                        result.onSuccess {
+                            feedback = "DApp connected successfully."
+                            isError = false
+                        }.onFailure {
+                            feedback = it.message ?: "Could not approve DApp connection."
+                            isError = true
+                        }
+                    }
+                }, enabled = !busy) { Text("Approve") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    onRejectProposal { result ->
+                        result.onFailure { feedback = it.message; isError = true }
+                    }
+                }) { Text("Reject") }
+            }
+        )
+    }
+
+    requestReview?.let { review ->
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text("DApp signature request") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(review.dappName, style = MaterialTheme.typography.titleMedium)
+                    Text(review.dappUrl, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    DetailRow("Verify", review.verificationStatus + if (review.isScam) " • SCAM WARNING" else "")
+                    DetailRow("Method", review.method)
+                    DetailRow("Network", review.chainId)
+                    DetailRow("Account", review.accountAddress)
+                    review.recipientAddress?.let { DetailRow("Recipient", it) }
+                    review.amountLabel?.let { DetailRow("Amount / action", it) }
+                    review.contractAddress?.let { DetailRow("Contract", it) }
+                    review.feeLimitLabel?.let { DetailRow("Fee limit", it) }
+                    review.message?.let {
+                        Text("Message to sign", style = MaterialTheme.typography.labelLarge)
+                        Text(it, style = MaterialTheme.typography.bodySmall)
+                    }
+                    review.errors.forEach { SecurityNoticeBanner(text = it, isCritical = true) }
+                    review.warnings.forEach { SecurityNoticeBanner(text = it) }
+                    if (review.rawDataHex != null) {
+                        Text("Raw transaction data", style = MaterialTheme.typography.labelLarge)
+                        Text(review.rawDataHex.take(320) + if (review.rawDataHex.length > 320) "…" else "", style = MaterialTheme.typography.bodySmall)
+                    }
+                    SecurityNoticeBanner(text = "Approving returns a signature to the DApp. It does not broadcast the transaction from this wallet. Never approve a request you do not understand.")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        busy = true
+                        onApproveRequest { result ->
+                            busy = false
+                            result.onSuccess {
+                                feedback = "Signature returned to the DApp."
+                                isError = false
+                            }.onFailure {
+                                feedback = it.message ?: "Signing failed."
+                                isError = true
+                            }
+                        }
+                    },
+                    enabled = review.canApprove && !busy
+                ) { Text("Review and Sign") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    onRejectRequest { result ->
+                        result.onFailure { feedback = it.message; isError = true }
+                    }
+                }) { Text("Reject request") }
+            }
+        )
     }
 }
 

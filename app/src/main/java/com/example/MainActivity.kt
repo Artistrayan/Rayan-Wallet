@@ -1,6 +1,7 @@
 package com.example
 
 import android.os.Bundle
+import android.content.Intent
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -82,6 +83,7 @@ class MainActivity : FragmentActivity() {
         }
 
         appContainer = (application as RayanWalletApplication).container
+        appContainer.walletConnect.handleDeepLink(intent?.data)
         val startDestination = if (appContainer.authManager.hasPin()) {
             WalletRoutes.PIN_LOGIN
         } else {
@@ -104,6 +106,13 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (::appContainer.isInitialized) appContainer.walletConnect.handleDeepLink(intent.data)
     }
 
     override fun onStop() {
@@ -147,6 +156,12 @@ private fun RayanWalletApp(
     val lastBroadcast by vm.lastBroadcast.collectAsStateWithLifecycle()
     val coldReview by vm.coldReview.collectAsStateWithLifecycle()
     val dappSessions by vm.dappSessions.collectAsStateWithLifecycle()
+    val pendingWalletConnectProposal by vm.pendingWalletConnectProposal.collectAsStateWithLifecycle()
+    val pendingWalletConnectVerification by vm.walletConnect.pendingProposalVerification.collectAsStateWithLifecycle()
+    val walletConnectReview by vm.walletConnectReview.collectAsStateWithLifecycle()
+    val walletConnectConfigured by vm.walletConnect.isConfigured.collectAsStateWithLifecycle()
+    val walletConnectState by vm.walletConnect.connectionState.collectAsStateWithLifecycle()
+    val walletConnectError by vm.walletConnect.lastError.collectAsStateWithLifecycle()
     val escrowActivity by vm.escrowActivity.collectAsStateWithLifecycle()
     val securityReport by vm.securityReport.collectAsStateWithLifecycle()
     val lastEscrowValidation by vm.lastEscrowValidation.collectAsStateWithLifecycle()
@@ -169,6 +184,13 @@ private fun RayanWalletApp(
             navController.navigate(WalletRoutes.PIN_LOGIN) {
                 popUpTo(0) { inclusive = true }
             }
+        }
+    }
+    LaunchedEffect(isLocked, pendingWalletConnectProposal, walletConnectReview) {
+        if (!isLocked && (pendingWalletConnectProposal != null || walletConnectReview != null) &&
+            currentRoute != WalletRoutes.DAPPS
+        ) {
+            navController.navigate(WalletRoutes.DAPPS) { launchSingleTop = true }
         }
     }
 
@@ -417,7 +439,18 @@ private fun RayanWalletApp(
             }
             composable(WalletRoutes.DAPPS) {
                 DAppConnectScreen(
-                    onConnectSession = { topic, name, url -> vm.addDAppSession(topic, name, url) },
+                    relayConfigured = walletConnectConfigured,
+                    connectionState = walletConnectState,
+                    lastError = walletConnectError,
+                    pendingProposal = pendingWalletConnectProposal,
+                    proposalVerification = pendingWalletConnectVerification,
+                    requestReview = walletConnectReview,
+                    onPair = { uri, callback -> vm.pairWalletConnect(uri, callback) },
+                    onApproveProposal = { callback -> vm.approveWalletConnectProposal(callback) },
+                    onRejectProposal = { callback -> vm.rejectWalletConnectProposal(callback) },
+                    onApproveRequest = { callback -> vm.approveWalletConnectRequest(callback) },
+                    onRejectRequest = { callback -> vm.rejectWalletConnectRequest(callback) },
+                    onClearError = { vm.walletConnect.clearError() },
                     onOpenConnected = { navController.navigate(WalletRoutes.CONNECTED_DAPPS) }
                 )
             }

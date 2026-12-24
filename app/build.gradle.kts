@@ -76,6 +76,10 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
+  implementation(platform("com.reown:android-bom:1.6.19"))
+  implementation("com.reown:android-core")
+  implementation("com.reown:walletkit")
+
   implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
   // BouncyCastle is used for SECP256K1, Keccak256, and SHA256 (TRON standards).
   // License: MIT. Maintainer: Legion of the Bouncy Castle.

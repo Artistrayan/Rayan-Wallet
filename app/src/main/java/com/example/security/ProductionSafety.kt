@@ -10,6 +10,7 @@ package com.example.security
  */
 object ProductionSafety {
     const val isMainnetBroadcastEnabled = false
+    const val isMainnetSigningEnabled = false
     const val isRealEscrowEnabled = false
     const val isDebugWalletEnabled = false
     const val isDemoBalanceEnabled = false

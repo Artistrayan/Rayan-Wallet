@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import com.example.cold.ColdWalletManager
 import com.example.cold.OfflineSigner
+import com.example.dapp.RayanWalletConnect
 import com.example.hot.HotWalletManager
 import com.example.hot.OnlineBalanceChecker
 import com.example.market.EscrowService
@@ -31,6 +32,7 @@ class AppContainer(context: Context) {
     private val settingsPrefs = appContext.getSharedPreferences("rayan_app_settings", Context.MODE_PRIVATE)
 
     val database: RayanDatabase by lazy { RayanDatabase.getInstance(appContext) }
+    val walletConnect = RayanWalletConnect(appContext as Application)
     val authManager: LocalAuthManager = LocalAuthManager(appContext)
     val intrusionDetection: IntrusionDetection = IntrusionDetection(appContext, authManager)
 
@@ -94,5 +96,6 @@ class RayanWalletApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        container.walletConnect.initialize()
     }
 }
