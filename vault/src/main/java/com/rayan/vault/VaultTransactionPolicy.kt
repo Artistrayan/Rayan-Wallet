@@ -21,7 +21,7 @@ data class VaultTransactionReview(
 object VaultTransactionPolicy {
     const val SIGNING_NETWORK = "nile"
     const val NILE_USDT_CONTRACT = "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"
-    const val MAX_FEE_LIMIT_SUN = 200_000_000L
+    const val MAX_FEE_LIMIT_SUN = 60_000_000L
     const val MAX_TX_FUTURE_MILLIS = 15L * 60 * 1000L
     const val MAINNET_SIGNING_ENABLED = false
 
@@ -45,13 +45,18 @@ object VaultTransactionPolicy {
         require(TronTransactionCodec.computeTxId(HexUtils.hexToBytes(envelope.rawDataHex)).equals(envelope.txIdHex, ignoreCase = true)) {
             "Transaction ID does not match the raw transaction bytes"
         }
+        require(tx.txIdHex.equals(envelope.txIdHex, ignoreCase = true)) {
+            "Decoded transaction ID does not match the reviewed envelope"
+        }
         require(TronAddress.isValidBase58Address(expectedAddress)) { "Invalid expected Vault address" }
         require(TronAddress.isValidBase58Address(tx.ownerAddress)) { "Invalid transaction owner address" }
         require(tx.ownerAddress == expectedAddress) { "Transaction owner does not match this Vault" }
         require(TronAddress.isValidBase58Address(tx.toAddress)) { "Invalid recipient address" }
         require(tx.timestampMillis <= nowMillis + QrProtocol.MAX_CLOCK_SKEW_MILLIS) { "Transaction timestamp is in the future" }
         require(nowMillis - tx.timestampMillis <= MAX_TX_FUTURE_MILLIS) { "Transaction timestamp is too old" }
-        require(tx.expirationMillis > nowMillis) { "Transaction has expired" }
+        require(tx.expirationMillis > nowMillis && tx.expirationMillis > tx.timestampMillis) {
+            "Transaction has expired or has an invalid expiry timestamp"
+        }
         require(tx.expirationMillis - tx.timestampMillis <= MAX_TX_FUTURE_MILLIS) { "Transaction expiry window is too long" }
         require(tx.feeLimitSun >= BigInteger.ZERO && tx.feeLimitSun <= BigInteger.valueOf(MAX_FEE_LIMIT_SUN)) {
             "Transaction fee limit exceeds the Vault safety ceiling"
