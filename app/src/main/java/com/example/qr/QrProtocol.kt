@@ -11,6 +11,19 @@ import java.security.SecureRandom
 interface ReplayNonceStore {
     fun hasSeen(nonce: String, txId: String): Boolean
     fun markSeen(nonce: String, txId: String, timestampMillis: Long)
+
+    /**
+     * Atomically reserves a nonce/txID pair before signing. A failed signing attempt
+     * intentionally consumes the request; callers must request a fresh envelope.
+     */
+    fun claim(nonce: String, txId: String, timestampMillis: Long): Boolean =
+        synchronized(this) {
+            if (hasSeen(nonce, txId)) false
+            else {
+                markSeen(nonce, txId, timestampMillis)
+                true
+            }
+        }
 }
 
 class InMemoryReplayNonceStore : ReplayNonceStore {
