@@ -18,6 +18,7 @@ import java.io.File
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.nio.charset.StandardCharsets
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -62,6 +63,7 @@ class VaultSecureStore(context: Context) : ReplayNonceStore {
         private const val REPLAY_LIMIT = 5000
         private val KDS_AAD = "rayan-vault-kds-v1".toByteArray()
         private val SEED_AAD = "rayan-vault-seed-v1".toByteArray()
+        private val REPLAY_AAD = "rayan-vault-replay-v1".toByteArray()
     }
 
     fun hasWallet(): Boolean =
@@ -70,6 +72,7 @@ class VaultSecureStore(context: Context) : ReplayNonceStore {
 
     fun createDraft(): VaultDraft {
         check(!hasWallet()) { "A Vault wallet already exists" }
+        requireDeviceReadyForWalletCreation()
         clearDraft()
         val entropy = Bip39Generator.generateEntropy(128)
         val mnemonic = try {
@@ -106,6 +109,7 @@ class VaultSecureStore(context: Context) : ReplayNonceStore {
 
     fun restoreWallet(mnemonicText: String, pin: String) {
         check(!hasWallet()) { "A Vault wallet already exists" }
+        requireDeviceReadyForWalletCreation()
         val words = mnemonicText.trim().split(Regex("\\s+")).joinToString(" ").toCharArray()
         var seed: ByteArray? = null
         try {
@@ -145,6 +149,7 @@ class VaultSecureStore(context: Context) : ReplayNonceStore {
                 .putString("encrypted_seed", encryptedSeed)
                 .putInt("failed_attempts", 0)
                 .putLong("lockout_until", 0L)
+                .putBoolean("replay_initialized", false)
                 .commit()) { "Vault storage transaction failed" }
         } finally {
             SecureMemory.clear(salt)
@@ -155,7 +160,7 @@ class VaultSecureStore(context: Context) : ReplayNonceStore {
     }
 
     fun unlock(pin: String): Boolean {
-        if (!hasWallet() || lockoutRemainingMillis() > 0L) return false
+        if (_unlocked.value || !hasWallet() || lockoutRemainingMillis() > 0L) return false
         var kds: ByteArray? = null
         var derived: ByteArray? = null
         var seed: ByteArray? = null
@@ -171,6 +176,7 @@ class VaultSecureStore(context: Context) : ReplayNonceStore {
             SecureMemory.clear(salt)
             if (!validPin) {
                 recordFailedAttempt()
+                lock()
                 return false
             }
             val encryptionKey = derived.copyOfRange(32, 64)
@@ -286,7 +292,8 @@ class VaultSecureStore(context: Context) : ReplayNonceStore {
                 generator.generateKey()
             }
         }
-        return keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        val refreshedKeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        return refreshedKeyStore.getKey(KEY_ALIAS, null) as? SecretKey
             ?: throw IllegalStateException("Vault Android Keystore key unavailable")
     }
 
@@ -366,15 +373,51 @@ class VaultSecureStore(context: Context) : ReplayNonceStore {
             Build.HARDWARE.contains("goldfish", ignoreCase = true) ||
             Build.HARDWARE.contains("ranchu", ignoreCase = true)
 
-    private fun replayEntries(): MutableSet<String> =
-        replayPrefs.getStringSet("entries", emptySet())?.toMutableSet() ?: mutableSetOf()
+    private fun requireDeviceReadyForWalletCreation() {
+        require(!hasRootIndicators()) { "Vault refuses wallet creation on a rooted or modified device." }
+        require(!isEmulator()) { "Vault refuses wallet creation on an emulator." }
+        require(!Debug.isDebuggerConnected() && !Debug.waitingForDebugger()) { "Vault refuses wallet creation while a debugger is attached." }
+        require(isHardwareBacked()) { "StrongBox or TEE-backed Android Keystore is required." }
+    }
+
+    private fun replayEntries(): MutableSet<String> {
+        val encrypted = replayPrefs.getString("state_cipher", null)
+        if (encrypted == null) {
+            if (prefs.getBoolean("replay_initialized", false)) {
+                throw SecurityException("AEGIS replay ledger is missing; signing is locked.")
+            }
+            return mutableSetOf()
+        }
+        val plain = decryptWithKeystore(encrypted, REPLAY_AAD)
+        return try {
+            String(plain, StandardCharsets.UTF_8)
+                .lineSequence()
+                .filter { it.isNotBlank() }
+                .toMutableSet()
+        } finally {
+            SecureMemory.clear(plain)
+        }
+    }
+
+    private fun persistReplayEntries(entries: Set<String>): Boolean {
+        val plain = entries.sorted().joinToString("\n").toByteArray(StandardCharsets.UTF_8)
+        return try {
+            if (!prefs.getBoolean("replay_initialized", false)) {
+                if (!prefs.edit().putBoolean("replay_initialized", true).commit()) return false
+            }
+            val encrypted = encryptWithKeystore(plain, REPLAY_AAD)
+            replayPrefs.edit().putString("state_cipher", encrypted).commit()
+        } finally {
+            SecureMemory.clear(plain)
+        }
+    }
 
     @Synchronized
     override fun hasSeen(nonce: String, txId: String): Boolean {
         val now = System.currentTimeMillis()
         return replayEntries().any { entry ->
             val p = entry.split('|')
-            p.size == 3 && now - (p[2].toLongOrNull() ?: 0L) <= REPLAY_RETENTION_MS &&
+            p.size == 3 && now - (p[2].toLongOrNull() ?: 0L) in 0..REPLAY_RETENTION_MS &&
                 (p[0] == nonce.lowercase() || p[1] == txId.lowercase())
         }
     }
@@ -389,7 +432,7 @@ class VaultSecureStore(context: Context) : ReplayNonceStore {
         val entries = replayEntries()
         entries.removeAll { entry ->
             val p = entry.split('|')
-            p.size != 3 || timestampMillis - (p[2].toLongOrNull() ?: 0L) > REPLAY_RETENTION_MS
+            p.size != 3 || timestampMillis - (p[2].toLongOrNull() ?: 0L) !in 0..REPLAY_RETENTION_MS
         }
         if (entries.any { entry ->
             val p = entry.split('|')
@@ -401,6 +444,6 @@ class VaultSecureStore(context: Context) : ReplayNonceStore {
             entries.clear()
             entries.addAll(retained)
         }
-        return replayPrefs.edit().putStringSet("entries", entries).commit()
+        return persistReplayEntries(entries)
     }
 }
