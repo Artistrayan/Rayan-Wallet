@@ -84,7 +84,8 @@ private fun VaultScreen(store: VaultSecureStore) {
         Text("This app has no network permission. Mainnet signing is disabled.")
 
         if (!store.hasWallet()) {
-            if (draft == null) {
+            val currentDraft = draft
+            if (currentDraft == null) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Create a new Vault wallet", style = MaterialTheme.typography.titleLarge)
@@ -129,9 +130,9 @@ private fun VaultScreen(store: VaultSecureStore) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Recovery phrase — write it down offline", style = MaterialTheme.typography.titleLarge)
-                        Text(draft.mnemonic.concatToString())
+                        Text(currentDraft.mnemonic.concatToString())
                         Text("Do not photograph, message, or store this phrase in cloud notes.")
-                        Text("Address: ${draft.address}")
+                        Text("Address: ${currentDraft.address}")
                         Row {
                             Checkbox(checked = backupConfirmed, onCheckedChange = { backupConfirmed = it })
                             Text("I have securely written down the recovery phrase.")

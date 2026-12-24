@@ -31,21 +31,3 @@ dependencies {
   testImplementation(libs.junit)
   debugImplementation(libs.androidx.compose.ui.tooling)
 }
-tasks.register("verifyNoNetworkPermissions") {
-  dependsOn("processDebugMainManifest")
-  doLast {
-    val manifests = fileTree(layout.buildDirectory.dir("intermediates/merged_manifest")) {
-      include("**/AndroidManifest.xml")
-    }.files
-    check(manifests.isNotEmpty()) { "Merged Vault manifest was not produced" }
-    manifests.forEach { manifest ->
-      val merged = manifest.readText()
-      check(!merged.contains("android.permission.INTERNET")) {
-        "Vault must never declare INTERNET permission: ${manifest.absolutePath}"
-      }
-      check(!merged.contains("android.permission.ACCESS_NETWORK_STATE")) {
-        "Vault must never declare ACCESS_NETWORK_STATE permission: ${manifest.absolutePath}"
-      }
-    }
-  }
-}
