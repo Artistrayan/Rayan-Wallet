@@ -104,7 +104,8 @@ class WalletViewModel(
                     derivationIndex = it.derivationIndex,
                     address = it.address,
                     isActive = it.isActive,
-                    createdAtMillis = it.createdAtMillis
+                    createdAtMillis = it.createdAtMillis,
+                    isWatchOnly = it.isWatchOnly
                 )
             }
         }
@@ -254,7 +255,8 @@ class WalletViewModel(
                     derivationIndex = chosen.derivationIndex,
                     address = chosen.address,
                     isActive = true,
-                    createdAtMillis = chosen.createdAtMillis
+                    createdAtMillis = chosen.createdAtMillis,
+                    isWatchOnly = chosen.isWatchOnly
                 )
             }
         }
@@ -298,13 +300,66 @@ class WalletViewModel(
         }
     }
 
+    /**
+     * Adds a Vault-controlled public address without importing or deriving its private key.
+     */
+    fun importWatchOnlyAddress(
+        name: String,
+        address: String,
+        onResult: (Result<WalletAccount>) -> Unit
+    ) {
+        val cleanAddress = address.trim()
+        if (!TronAddress.isValidBase58Address(cleanAddress)) {
+            onResult(Result.failure(IllegalArgumentException("Invalid TRON Base58Check address")))
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val dao = container.database.accountDao()
+                val existing = dao.getAll()
+                require(existing.none { it.address == cleanAddress }) {
+                    "This address is already in the account list"
+                }
+                val cleanName = name.trim().ifEmpty { "Rayan Vault" }.take(32)
+                val createdAt = System.currentTimeMillis()
+                val id = dao.insert(
+                    WalletAccountEntity(
+                        name = cleanName,
+                        derivationIndex = -1,
+                        address = cleanAddress,
+                        isActive = false,
+                        createdAtMillis = createdAt,
+                        isWatchOnly = true
+                    )
+                )
+                dao.setActive(id)
+                val imported = WalletAccount(
+                    id = id,
+                    name = cleanName,
+                    derivationIndex = -1,
+                    address = cleanAddress,
+                    isActive = true,
+                    createdAtMillis = createdAt,
+                    isWatchOnly = true
+                )
+                withContext(Dispatchers.Main) {
+                    _activeAccount.value = imported
+                    onResult(Result.success(imported))
+                }
+                if (walletMode.value == WalletOperationMode.HOT_ONLINE) refreshNetworkData()
+            } catch (error: Exception) {
+                withContext(Dispatchers.Main) { onResult(Result.failure(error)) }
+            }
+        }
+    }
+
     fun switchAccount(accountId: Long) {
         viewModelScope.launch(Dispatchers.IO) {
             container.database.accountDao().setActive(accountId)
             val chosen = container.database.accountDao().getAll().firstOrNull { it.id == accountId }
             if (chosen != null) {
                 _activeAccount.value = WalletAccount(
-                    chosen.id, chosen.name, chosen.derivationIndex, chosen.address, true, chosen.createdAtMillis
+                    chosen.id, chosen.name, chosen.derivationIndex, chosen.address, true, chosen.createdAtMillis, chosen.isWatchOnly
                 )
                 if (walletMode.value == WalletOperationMode.HOT_ONLINE) {
                     refreshNetworkData()
