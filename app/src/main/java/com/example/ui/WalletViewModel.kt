@@ -558,15 +558,19 @@ class WalletViewModel(
             ?: return onResult(Result.failure(IllegalStateException("No pending DApp signing request.")))
         val review = _walletConnectReview.value
             ?: return onResult(Result.failure(IllegalStateException("The signing request could not be reviewed.")))
-        if (!review.canApprove) {
-            return onResult(Result.failure(IllegalStateException(review.errors.joinToString("\n"))))
+        if (review.requestId != request.request.id) {
+            return onResult(Result.failure(IllegalStateException("The DApp request changed. Review the latest request before signing.")))
+        }
+        val freshReview = buildWalletConnectReview(request)
+        if (!freshReview.canApprove) {
+            return onResult(Result.failure(IllegalStateException(freshReview.errors.joinToString("\n"))))
         }
         if (isLocked.value || walletMode.value == WalletOperationMode.COLD_OFFLINE) {
             return onResult(Result.failure(IllegalStateException("Unlock the wallet and switch to Hot Online mode before signing a DApp request.")))
         }
         val account = _activeAccount.value
             ?: return onResult(Result.failure(IllegalStateException("No active wallet account.")))
-        if (review.accountAddress != account.address) {
+        if (freshReview.accountAddress != account.address) {
             return onResult(Result.failure(IllegalStateException("The selected account changed. Review the request again.")))
         }
 
@@ -758,10 +762,13 @@ class WalletViewModel(
 
     fun revokeAllDApps() {
         container.walletConnect.activeSessions().forEach { session ->
-            container.walletConnect.disconnect(session.topic)
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            container.database.dappSessionDao().revokeAll()
+            container.walletConnect.disconnect(session.topic) { result ->
+                if (result.isSuccess) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        container.database.dappSessionDao().revoke(session.topic)
+                    }
+                }
+            }
         }
     }
 

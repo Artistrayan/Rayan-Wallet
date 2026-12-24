@@ -186,8 +186,8 @@ private fun RayanWalletApp(
             }
         }
     }
-    LaunchedEffect(isLocked, pendingWalletConnectProposal, walletConnectReview) {
-        if (!isLocked && (pendingWalletConnectProposal != null || walletConnectReview != null) &&
+    LaunchedEffect(isLocked, pendingWalletConnectProposal, walletConnectReview, walletConnectError) {
+        if (!isLocked && (pendingWalletConnectProposal != null || walletConnectReview != null || walletConnectError != null) &&
             currentRoute != WalletRoutes.DAPPS
         ) {
             navController.navigate(WalletRoutes.DAPPS) { launchSingleTop = true }

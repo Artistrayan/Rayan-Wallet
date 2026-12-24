@@ -3,6 +3,7 @@ package com.example.dapp
 import android.app.Application
 import android.net.Uri
 import com.example.BuildConfig
+import com.example.crypto.TronAddress
 import com.example.networking.TronNetwork
 import com.reown.android.Core
 import com.reown.android.CoreClient
@@ -108,7 +109,8 @@ class RayanWalletConnect(private val application: Application) :
             return
         }
         _lastError.value = null
-        WalletKit.pair(
+        try {
+            WalletKit.pair(
             Wallet.Params.Pair(cleanUri),
             onSuccess = {
                 _connectionState.value = "Pairing request sent"
@@ -119,7 +121,11 @@ class RayanWalletConnect(private val application: Application) :
                 _lastError.value = throwable.message ?: "WalletConnect pairing failed"
                 onResult(Result.failure(throwable))
             }
-        )
+            )
+        } catch (error: Exception) {
+            _lastError.value = error.message ?: "WalletConnect pairing failed"
+            onResult(Result.failure(error))
+        }
     }
 
     private var queuedDeepLink: String? = null
@@ -133,7 +139,13 @@ class RayanWalletConnect(private val application: Application) :
             else -> null
         }
         if (!pairingUri.isNullOrBlank()) {
-            if (_isInitialized.value) pair(pairingUri) else queuedDeepLink = pairingUri
+            if (projectId == null) {
+                _lastError.value = "WalletConnect Project ID is not configured in AI Studio Secrets."
+            } else if (_isInitialized.value) {
+                pair(pairingUri)
+            } else {
+                queuedDeepLink = pairingUri
+            }
         }
     }
 
@@ -162,7 +174,7 @@ class RayanWalletConnect(private val application: Application) :
                 "The DApp requires a signing method that this wallet does not support"
             }
             require(requested.events.isEmpty()) { "The DApp requires unsupported TRON events" }
-            require(address.startsWith("T") && address.length == 34) { "Active TRON account is invalid" }
+            require(TronAddress.isValidBase58Address(address)) { "Active TRON account is invalid" }
 
             val supported = mapOf(
                 TRON_NAMESPACE to Wallet.Model.Namespace.Session(
