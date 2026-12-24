@@ -52,6 +52,7 @@ class VaultSecureStore(context: Context) : ReplayNonceStore {
     val draft: StateFlow<VaultDraft?> = _draft.asStateFlow()
 
     companion object {
+        private val REPLAY_LOCK = Any()
         private const val KEY_ALIAS = "rayan_vault_master_aes_gcm_v1"
         private const val ITERATIONS = 600_000
         private const val DERIVED_BITS = 512
@@ -412,27 +413,24 @@ class VaultSecureStore(context: Context) : ReplayNonceStore {
         }
     }
 
-    @Synchronized
-    override fun hasSeen(nonce: String, txId: String): Boolean {
+    override fun hasSeen(nonce: String, txId: String): Boolean = synchronized(REPLAY_LOCK) {
         val now = System.currentTimeMillis()
-        return replayEntries().any { entry ->
+        replayEntries().any { entry ->
             val p = entry.split('|')
-            p.size == 3 && now - (p[2].toLongOrNull() ?: 0L) in 0..REPLAY_RETENTION_MS &&
+            p.size == 3 && now - (p[2].toLongOrNull() ?: 0L) in 0L..REPLAY_RETENTION_MS &&
                 (p[0] == nonce.lowercase() || p[1] == txId.lowercase())
         }
     }
 
-    @Synchronized
     override fun markSeen(nonce: String, txId: String, timestampMillis: Long) {
         claim(nonce, txId, timestampMillis)
     }
 
-    @Synchronized
-    override fun claim(nonce: String, txId: String, timestampMillis: Long): Boolean {
+    override fun claim(nonce: String, txId: String, timestampMillis: Long): Boolean = synchronized(REPLAY_LOCK) {
         val entries = replayEntries()
         entries.removeAll { entry ->
             val p = entry.split('|')
-            p.size != 3 || timestampMillis - (p[2].toLongOrNull() ?: 0L) !in 0..REPLAY_RETENTION_MS
+            p.size != 3 || timestampMillis - (p[2].toLongOrNull() ?: 0L) !in 0L..REPLAY_RETENTION_MS
         }
         if (entries.any { entry ->
             val p = entry.split('|')
