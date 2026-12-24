@@ -63,7 +63,10 @@ fun SecurityCenterScreen(
                 )
             }
             Spacer(Modifier.height(8.dp))
-            DetailRow("Screenshot Protection", "FLAG_SECURE Active")
+            DetailRow(
+                "Screenshot Protection",
+                if (com.example.BuildConfig.DEBUG) "Off in Debug Preview (On in Release)" else "FLAG_SECURE Active"
+            )
             DetailRow("Android Auto-Backup", "Disabled")
             DetailRow("Biometric Unlock", if (biometricEnabled) "Enabled" else "Off")
             DetailRow("Root Indicators", if (securityReport?.isRootIndicatorsDetected == true) "Detected" else "None Found")
