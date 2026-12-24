@@ -307,9 +307,10 @@ class TronRpcClientImpl(
             TronTransactionCodec.decodeRawData(rawDataHex).getOrNull()
         } else null
 
-        val assetSymbol = if (decoded?.contractAddress != null &&
-            TronNetworkConfig.isVerifiedUsdtContract(network, decoded.contractAddress)
-        ) "USDT" else if (decoded?.contractAddress != null) "TRC20" else "TRX"
+        val contractAddress = decoded?.contractAddress
+        val assetSymbol = if (contractAddress != null &&
+            TronNetworkConfig.isVerifiedUsdtContract(network, contractAddress)
+        ) "USDT" else if (contractAddress != null) "TRC20" else "TRX"
 
         Result.success(
             TronTxRecord(
