@@ -41,6 +41,7 @@ fun DAppConnectScreen(
     lastError: String?,
     pendingProposal: Wallet.Model.SessionProposal?,
     proposalVerification: Wallet.Model.VerifyContext?,
+    activeAddress: String?,
     requestReview: WalletConnectRequestReview?,
     onPair: (String, (Result<Unit>) -> Unit) -> Unit,
     onApproveProposal: ((Result<Unit>) -> Unit) -> Unit,
@@ -137,14 +138,18 @@ fun DAppConnectScreen(
                     Text(proposal.name.ifBlank { "Unknown DApp" }, style = MaterialTheme.typography.titleMedium)
                     Text(proposal.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     if (proposal.description.isNotBlank()) Text(proposal.description, style = MaterialTheme.typography.bodySmall)
-                    Text("Requested namespaces: " + proposal.requiredNamespaces.keys.joinToString(), style = MaterialTheme.typography.bodySmall)
+                    Text("Public TRON address shared with this DApp", style = MaterialTheme.typography.labelLarge)
+                    Text(activeAddress ?: "Wallet account unavailable", style = MaterialTheme.typography.bodySmall)
+                    Text("Required namespaces: " + proposal.requiredNamespaces.keys.joinToString(), style = MaterialTheme.typography.bodySmall)
+                    Text("Optional namespaces: " + proposal.optionalNamespaces.keys.joinToString(), style = MaterialTheme.typography.bodySmall)
                     Text("WalletConnect verification: " + (proposalVerification?.validation?.name ?: "UNKNOWN"), style = MaterialTheme.typography.bodySmall)
                     if (proposalVerification?.validation != Wallet.Model.Validation.VALID || proposalVerification?.isScam == true) {
                         SecurityNoticeBanner(text = "This DApp is not fully verified by WalletConnect. Review its origin carefully before connecting.")
                     }
-                    proposal.requiredNamespaces["tron"]?.let { ns ->
+                    (proposal.requiredNamespaces["tron"] ?: proposal.optionalNamespaces["tron"])?.let { ns ->
                         Text("TRON chains: " + (ns.chains ?: emptyList()).joinToString(), style = MaterialTheme.typography.bodySmall)
                         Text("Methods: " + ns.methods.joinToString(), style = MaterialTheme.typography.bodySmall)
+                        Text("Events: " + ns.events.joinToString().ifBlank { "None" }, style = MaterialTheme.typography.bodySmall)
                     }
                     SecurityNoticeBanner(text = "Connection approval shares the selected public TRON address and grants the listed signing methods. Every signature still requires a separate confirmation.")
                 }

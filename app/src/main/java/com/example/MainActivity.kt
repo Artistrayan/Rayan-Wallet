@@ -444,6 +444,7 @@ private fun RayanWalletApp(
                     lastError = walletConnectError,
                     pendingProposal = pendingWalletConnectProposal,
                     proposalVerification = pendingWalletConnectVerification,
+                    activeAddress = activeAccount?.address,
                     requestReview = walletConnectReview,
                     onPair = { uri, callback -> vm.pairWalletConnect(uri, callback) },
                     onApproveProposal = { callback -> vm.approveWalletConnectProposal(callback) },
