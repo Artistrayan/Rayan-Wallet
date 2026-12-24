@@ -17,9 +17,10 @@ class ColdWalletManager(
 
     /**
      * Processes a QR payload from the Hot Wallet.
-     * Validates data, requests signature, and returns the signed QR payload.
+     * Parses and returns the decoded transaction details for the user to confirm.
+     * Does NOT sign it yet.
      */
-    fun processUnsignedQr(qrPayload: String): Result<String> {
+    fun parseUnsignedQrForConfirmation(qrPayload: String): Result<String> {
         if (isLocked) {
             SecureLogger.w("ColdWallet", "Attempted to process QR while locked")
             return Result.failure(Exception("Wallet is locked"))
@@ -28,19 +29,25 @@ class ColdWalletManager(
         val unsignedTx = QrProtocol.parseUnsignedTx(qrPayload)
             ?: return Result.failure(Exception("Invalid QR payload or version"))
 
-        // Validate Transaction (Offline validation)
-        if (!validateTransactionData(unsignedTx)) {
-            return Result.failure(Exception("Transaction validation failed"))
+        if (!TransactionValidator.validate(unsignedTx)) {
+            return Result.failure(Exception("Transaction validation failed (e.g. Expired, Wrong Network)"))
         }
+        
+        // In a real app, this returns a structured object:
+        // { From: ..., To: ..., Asset: USDT, Amount: ..., Network: TRON, Fee Limit: ... }
+        // For now, we return the placeholder payload string for UI display.
+        return Result.success(unsignedTx)
+    }
 
+    /**
+     * Signs the transaction AFTER user explicitly confirms on the UI.
+     */
+    fun signConfirmedTransaction(unsignedTx: String): Result<String> {
+        if (isLocked) return Result.failure(Exception("Wallet is locked"))
+        
         val signResult = offlineSigner.signTransaction(unsignedTx)
         return signResult.map { signedTx ->
             QrProtocol.encodeSignedTx(signedTx)
         }
-    }
-
-    private fun validateTransactionData(txData: String): Boolean {
-        // Validate amounts, addresses, fees, and prevent tampered data
-        return true
     }
 }

@@ -28,9 +28,9 @@ class HotWalletManager(
     fun createUnsignedTxQr(toAddress: String, amount: String): Result<String> {
         if (isLocked) return Result.failure(Exception("Wallet is locked"))
         
-        // Construct transaction hex (mocked architecture)
-        val mockUnsignedTx = "UNSIGNED_$amount"
-        return Result.success(QrProtocol.encodeUnsignedTx(mockUnsignedTx))
+        // Construct transaction hex (Pending Phase 6 RPC implementation)
+        val placeholderUnsignedTx = "UNSIGNED_$amount"
+        return Result.success(QrProtocol.encodeUnsignedTx(placeholderUnsignedTx))
     }
 
     /**

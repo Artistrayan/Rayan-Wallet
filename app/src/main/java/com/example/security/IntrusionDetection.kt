@@ -16,7 +16,7 @@ class IntrusionDetection(private val authManager: LocalAuthManager) {
 
     private fun isDebuggerConnected(): Boolean {
         // android.os.Debug.isDebuggerConnected()
-        return false // Mocked for architecture stage
+        return false // Not implemented in Phase 5
     }
 
     private fun isRooted(): Boolean {
