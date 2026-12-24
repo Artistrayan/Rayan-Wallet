@@ -119,7 +119,8 @@ object DAppSecurityAnalyzer {
             )
         }
 
-        if (tx.contractAddress != null && !TronNetworkConfig.isVerifiedUsdtContract(activeNetwork, tx.contractAddress)) {
+        val contractAddress = tx.contractAddress
+        if (contractAddress != null && !TronNetworkConfig.isVerifiedUsdtContract(activeNetwork, contractAddress)) {
             warnings.add(
                 DAppRiskWarning(
                     code = "UNVERIFIED_CONTRACT",
