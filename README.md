@@ -19,3 +19,8 @@ Configure optional API keys in the AI Studio Secrets panel (referenced via `.env
 
 ## Safety Gates
 Mainnet transaction broadcasting (`ProductionSafety.isMainnetBroadcastEnabled`) and live Escrow transactions (`ProductionSafety.isRealEscrowEnabled`) remain **disabled by default** until formal audit, live testnet verification, and release checklist approval pass.
+
+
+## Security architecture
+
+See [AEGIS_SECURITY.md](AEGIS_SECURITY.md) for the Rayan Vault isolation boundary, implemented controls, explicit limitations, and adversarial test plan.
