@@ -55,8 +55,9 @@ object TransactionValidator {
             else -> null
         }
 
-        if (tx.contractAddress != null) {
-            if (!TronAddress.isValidBase58Address(tx.contractAddress)) {
+        val contractAddress = tx.contractAddress
+        if (contractAddress != null) {
+            if (!TronAddress.isValidBase58Address(contractAddress)) {
                 errors.add("Invalid smart contract address")
             }
             if (tx.feeLimitSun <= BigInteger.ZERO) {
