@@ -38,12 +38,14 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run unit tests and assemble debug APK
-        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
+        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :vault:testDebugUnitTest :app:assembleDebug :vault:assembleDebug :vault:verifyNoNetworkPermissions
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: rayan-wallet-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: rayan-wallet-and-vault-debug
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            vault/build/outputs/apk/debug/vault-debug.apk
           if-no-files-found: error
           retention-days: 14
