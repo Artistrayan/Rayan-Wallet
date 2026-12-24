@@ -41,7 +41,7 @@ class AppContainer(context: Context) {
     val hotWalletManager: HotWalletManager = HotWalletManager(authManager, balanceChecker, rpcClient)
 
     // Cold wallet remains strictly isolated from networking / hot wallet layers
-    val offlineSigner: OfflineSigner = OfflineSigner(authManager)
+    val offlineSigner: OfflineSigner = OfflineSigner(authManager) { intrusionDetection.checkSigningAllowed() }
     val coldWalletManager: ColdWalletManager = ColdWalletManager(
         authManager = authManager,
         offlineSigner = offlineSigner,
