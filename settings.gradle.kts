@@ -25,4 +25,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "V.Live Wallet"
 
-include(":app")
+include(":walletcore", ":app", ":vault")
