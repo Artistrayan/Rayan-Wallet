@@ -4,7 +4,7 @@ Rayan Wallet uses the official Reown Android WalletKit SDK. WalletConnect is ini
 
 ## Required configuration
 
-Set `WALLETCONNECT_PROJECT_ID` in the build environment's secret store (Google AI Studio Secrets for the AI Studio build). Do not commit `.env` or paste the Project ID into source code. `.env.example` documents the supported variable names.
+Set `WALLETCONNECT_PROJECT_ID` in Google AI Studio Secrets. The Gradle configuration bridges the three supported environment variables into the ignored `.env` properties file before the Secrets Gradle Plugin generates `BuildConfig`; no secret values are printed or committed. Do not commit `.env` or paste the Project ID into source code. `.env.example` documents the supported variable names.
 
 ## Supported TRON networks
 

@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -7,6 +8,30 @@ plugins {
   alias(libs.plugins.roborazzi)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
+}
+
+// Bridge AI Studio / CI environment secrets into the ignored properties file
+// consumed by Google's Secrets Gradle Plugin. Values are never logged or committed.
+val environmentSecretKeys = listOf(
+  "TRON_MAINNET_API_KEY",
+  "TRON_NILE_API_KEY",
+  "WALLETCONNECT_PROJECT_ID"
+)
+val generatedSecretsFile = rootProject.file(".env")
+val generatedSecretProperties = Properties()
+if (generatedSecretsFile.isFile) {
+  generatedSecretsFile.inputStream().use { input -> generatedSecretProperties.load(input) }
+}
+environmentSecretKeys.forEach { key ->
+  val value = providers.environmentVariable(key)
+    .orElse(providers.gradleProperty(key))
+    .orNull
+  if (!value.isNullOrBlank()) generatedSecretProperties.setProperty(key, value)
+}
+if (generatedSecretProperties.isNotEmpty()) {
+  generatedSecretsFile.outputStream().use { output ->
+    generatedSecretProperties.store(output, "Generated from build environment; do not commit")
+  }
 }
 
 android {
