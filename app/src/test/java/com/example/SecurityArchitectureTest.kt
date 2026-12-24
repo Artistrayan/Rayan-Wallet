@@ -11,6 +11,8 @@ import com.example.security.CryptoProvider
 import com.example.security.DefaultCryptoProvider
 import com.example.security.KeystoreSecurityLevel
 import com.example.security.LocalAuthManager
+import com.example.security.DeviceSecurityReport
+import com.example.security.IntrusionDetection
 import com.example.security.ProductionSafety
 import com.example.security.SecureStorage
 import kotlinx.coroutines.test.runTest
@@ -149,6 +151,21 @@ class SecurityArchitectureTest {
         val revealed = auth.revealMnemonic("654321".toCharArray())
         assertNotNull(revealed)
         assertTrue(String(revealed!!).startsWith("abandon"))
+    }
+
+    @Test
+    fun `AEGIS denies signing on compromised device reports`() {
+        fun report(rooted: Boolean = false, debugger: Boolean = false, emulator: Boolean = false, level: KeystoreSecurityLevel = KeystoreSecurityLevel.TEE_HARDWARE) =
+            DeviceSecurityReport(rooted, debugger, false, emulator, level, emptyList())
+
+        assertTrue(IntrusionDetection.isSigningAllowed(report()))
+        assertTrue(IntrusionDetection.isSigningAllowed(report(level = KeystoreSecurityLevel.STRONGBOX)))
+        assertFalse(IntrusionDetection.isSigningAllowed(report(rooted = true)))
+        assertFalse(IntrusionDetection.isSigningAllowed(report(debugger = true)))
+        assertFalse(IntrusionDetection.isSigningAllowed(report(emulator = true)))
+        assertFalse(IntrusionDetection.isSigningAllowed(report(level = KeystoreSecurityLevel.SOFTWARE)))
+        assertFalse(IntrusionDetection.isSigningAllowed(report(level = KeystoreSecurityLevel.UNKNOWN)))
+        assertFalse(IntrusionDetection.isSigningAllowed(report(level = KeystoreSecurityLevel.TEST_ONLY)))
     }
 
     @Test
