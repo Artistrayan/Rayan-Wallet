@@ -191,18 +191,12 @@ class RayanWalletProtocolTest {
         val replayStore = InMemoryReplayNonceStore()
         val cold = ColdWalletManager(authManager, OfflineSigner(authManager), replayStore)
         val review = cold.parseUnsignedQrForConfirmation(unsignedQr, "nile", senderAddress).getOrThrow()
-        val signedQr = cold.signConfirmedPackage(review, 0).getOrThrow()
+        // Legacy signing inside the network-enabled Wallet app must fail closed.
+        assertTrue(cold.signConfirmedPackage(review, 0).isFailure)
+        assertTrue(authManager.isLocked.value)
 
-        // Replay must be blocked
+        // The failed signing attempt consumes the nonce; replay is denied.
         assertTrue(cold.parseUnsignedQrForConfirmation(unsignedQr, "nile", senderAddress).isFailure)
-
-        // Signed QR parses cleanly and signature recovers to senderAddress
-        val parsedSigned = QrProtocol.parseSignedEnvelope(signedQr, "nile").getOrThrow()
-        val recovered = TronSigner.recoverTronAddress(
-            HexUtils.hexToBytes(parsedSigned.txIdHex),
-            HexUtils.hexToBytes(parsedSigned.signatureHex)
-        )
-        assertEquals(senderAddress, recovered)
     }
 
     @Test
@@ -238,10 +232,8 @@ class RayanWalletProtocolTest {
         assertTrue(manager.signChallengeAfterUserApproval(badDomain, "nile").isFailure)
 
         val valid = MarketAuthChallenge("market.rayan.digital", "fedcba9876543210", "nile", now, now + 60_000L, "Login")
-        val signed = manager.signChallengeAfterUserApproval(valid, "nile", 0).getOrThrow()
-        assertEquals(senderAddress, signed.address)
-
-        // Single-use replay rejected
+        // The online app no longer signs challenges; the external Vault is the signer.
         assertTrue(manager.signChallengeAfterUserApproval(valid, "nile", 0).isFailure)
+        assertTrue(authManager.isLocked.value)
     }
 }
