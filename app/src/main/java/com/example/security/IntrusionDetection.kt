@@ -65,6 +65,35 @@ class IntrusionDetection(
         )
     }
 
+    /**
+     * AEGIS signing gate. Re-evaluates device risk immediately before each private-key operation.
+     * Hardware-backed Android Keystore is mandatory for signing.
+     */
+    fun checkSigningAllowed(): Result<Unit> {
+        val report = evaluate()
+        if (!isSigningAllowed(report)) {
+            authManager.lockApp()
+            val blockers = buildList {
+                if (report.isRootIndicatorsDetected) add("root indicators")
+                if (report.isDebuggerAttached) add("debugger")
+                if (report.isEmulatorDetected) add("emulator")
+                if (report.keystoreLevel !in setOf(KeystoreSecurityLevel.STRONGBOX, KeystoreSecurityLevel.TEE_HARDWARE)) add("non-hardware Keystore")
+            }
+            SecureLogger.w("AEGIS", "Signing denied; blockers=${blockers.joinToString()}")
+            return Result.failure(SecurityException("AEGIS blocked signing because the device did not pass security checks."))
+        }
+        return Result.success(Unit)
+    }
+
+    companion object {
+        /** Pure policy function for deterministic security tests. */
+        fun isSigningAllowed(report: DeviceSecurityReport): Boolean =
+            !report.isRootIndicatorsDetected &&
+                !report.isDebuggerAttached &&
+                !report.isEmulatorDetected &&
+                report.keystoreLevel in setOf(KeystoreSecurityLevel.STRONGBOX, KeystoreSecurityLevel.TEE_HARDWARE)
+    }
+
     fun checkAndLockOnCriticalThreat(): DeviceSecurityReport {
         val report = evaluate()
         if (report.isDebuggerAttached) {
