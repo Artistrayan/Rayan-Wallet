@@ -28,6 +28,7 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.kotlinx.coroutines.android)
   implementation("com.google.zxing:core:3.5.3")
+  testImplementation(libs.junit)
   debugImplementation(libs.androidx.compose.ui.tooling)
 }
 tasks.register("verifyNoNetworkPermissions") {

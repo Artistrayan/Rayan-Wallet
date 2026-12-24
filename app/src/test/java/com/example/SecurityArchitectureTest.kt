@@ -186,6 +186,7 @@ class SecurityArchitectureTest {
     @Test
     fun `Production safety gates block Mainnet broadcast and Demo balances`() {
         assertFalse(ProductionSafety.isDemoBalanceEnabled)
+        assertFalse(ProductionSafety.isLegacyInAppSigningEnabled)
         assertFalse(ProductionSafety.isDebugWalletEnabled)
         assertTrue(ProductionSafety.checkBroadcastAllowed(isMainnet = true).isFailure)
         assertTrue(ProductionSafety.checkBroadcastAllowed(isMainnet = false).isSuccess)

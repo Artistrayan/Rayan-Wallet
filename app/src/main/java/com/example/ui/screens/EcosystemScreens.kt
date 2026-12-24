@@ -301,9 +301,7 @@ fun HotColdWalletScreen(
     onBack: () -> Unit
 ) {
     val s = LocalWalletStrings.current
-    val clipboard = LocalClipboardManager.current
     var qrInput by remember { mutableStateOf("") }
-    var signedQrExport by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var isErr by remember { mutableStateOf(false) }
     val ledgerAdapter = remember { LedgerAdapter() }
@@ -330,41 +328,34 @@ fun HotColdWalletScreen(
                 FilterChip(
                     selected = mode == WalletOperationMode.COLD_OFFLINE,
                     onClick = { onChangeMode(WalletOperationMode.COLD_OFFLINE) },
-                    label = { Text("Cold (Air-Gap)") },
+                    label = { Text("External Vault") },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 )
             }
 
-            VaultCard {
-                Text(
-                    text = if (mode == WalletOperationMode.COLD_OFFLINE) "Cold Signer: Paste Unsigned QR (RAYAN_QR_V2)"
-                    else "Hot Broadcaster: Paste Signed QR (RAYAN_QR_V2)",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = qrInput,
-                    onValueChange = { qrInput = it; message = null },
-                    label = { Text("QR Payload JSON") },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp),
-                    maxLines = 5
-                )
-                Spacer(Modifier.height(10.dp))
-                if (mode == WalletOperationMode.COLD_OFFLINE) {
-                    GoldPrimaryButton(
-                        text = "Verify Offline (WYSIWYS)",
-                        icon = Icons.Default.QrCode2,
-                        onClick = {
-                            onParseColdQr(qrInput) { err ->
-                                isErr = true
-                                message = err
-                            }
-                        }
+            if (mode == WalletOperationMode.COLD_OFFLINE) {
+                VaultCard {
+                    Text("External signer: Rayan Vault", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    Text("This online app no longer signs private-key requests. Use the separate Rayan Vault app for the isolated signing step.")
+                    Text("1. Open Send and export the unsigned transaction QR.")
+                    Text("2. Open Rayan Vault, paste the payload, inspect every transaction field, and approve signing there.")
+                    Text("3. Return to Hot Broadcaster, switch to Hot Online, paste the signed response, and broadcast it.")
+                    Text("Vault currently permits Nile testnet transfers only. Mainnet signing remains disabled pending audit.")
+                }
+            } else {
+                VaultCard {
+                    Text("Hot Broadcaster: Paste Signed QR (RAYAN_QR_V2)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = qrInput,
+                        onValueChange = { qrInput = it; message = null },
+                        label = { Text("Signed QR Payload JSON") },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp),
+                        maxLines = 5
                     )
-                } else {
+                    Spacer(Modifier.height(10.dp))
                     GoldPrimaryButton(
-                        text = "Verify & Broadcast Signed QR",
+                        text = "Verify Signature & Broadcast",
                         enabled = !network.isMainnet || ProductionSafety.isMainnetBroadcastEnabled,
                         onClick = {
                             onBroadcastSignedQr(qrInput) { res ->
@@ -380,53 +371,6 @@ fun HotColdWalletScreen(
                     )
                 }
             }
-
-            coldReview?.let { pkg ->
-                VaultCard(borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)) {
-                    Text("Cold Offline Review", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.height(8.dp))
-                    DetailRow("Network", pkg.envelope.networkId)
-                    DetailRow("To", TronAddress.shortened(pkg.decodedTx.toAddress))
-                    DetailRow("Amount", AmountMath.formatFromBaseUnits(pkg.decodedTx.amountBaseUnits, 6))
-                    DetailRow("txID", TronAddress.shortened(pkg.decodedTx.txIdHex, 8, 8))
-                    pkg.validation.warnings.forEach { w ->
-                        Spacer(Modifier.height(6.dp))
-                        SecurityNoticeBanner(text = w)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    GoldPrimaryButton(
-                        text = "Sign Offline & Export QR",
-                        onClick = {
-                            onSignColdPackage(
-                                { exported ->
-                                    signedQrExport = exported
-                                    isErr = false
-                                    message = "Signed offline successfully."
-                                },
-                                { err ->
-                                    isErr = true
-                                    message = err
-                                }
-                            )
-                        }
-                    )
-                }
-            }
-
-            signedQrExport?.let { qr ->
-                VaultCard {
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        QrCodeDisplay(content = qr, sizeDp = 210)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    GraphiteSecondaryButton(
-                        text = s.copyBtn,
-                        onClick = { clipboard.setText(AnnotatedString(qr)) }
-                    )
-                }
-            }
-
-            message?.let { SecurityNoticeBanner(text = it, isCritical = isErr) }
 
             // Honest Hardware Wallet Status Card
             VaultCard {

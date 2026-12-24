@@ -1,5 +1,7 @@
 package com.example.hot
 
+import com.example.crypto.HexUtils
+import com.example.crypto.TronSigner
 import com.example.networking.BroadcastOutcome
 import com.example.networking.FeeEstimate
 import com.example.networking.TronNetwork
@@ -8,6 +10,7 @@ import com.example.networking.TronRpcClient
 import com.example.networking.TronTxRecord
 import com.example.qr.QrProtocol
 import com.example.security.LocalAuthManager
+import com.example.security.ProductionSafety
 import com.example.security.SecureLogger
 import com.example.walletcore.TronTransactionCodec
 import java.math.BigInteger
@@ -83,18 +86,17 @@ class HotWalletManager(
         qrPayload: String
     ): Result<BroadcastOutcome> {
         if (isLocked) return Result.failure(IllegalStateException("Wallet is locked"))
-
         val envelope = QrProtocol.parseSignedEnvelope(qrPayload, expectedNetworkId = network.id)
             .getOrElse { return Result.failure(it) }
+        verifySignedTransaction(
+            network = network,
+            txId = envelope.txIdHex,
+            rawDataHex = envelope.rawDataHex,
+            signatureHex = envelope.signatureHex,
+            expectedSignerAddress = envelope.signerAddress
+        ).getOrElse { return Result.failure(it) }
 
-        val decoded = TronTransactionCodec.decodeRawData(envelope.rawDataHex)
-            .getOrElse { return Result.failure(it) }
-
-        if (!decoded.txIdHex.equals(envelope.txIdHex, ignoreCase = true)) {
-            return Result.failure(IllegalArgumentException("Signed txID mismatch"))
-        }
-
-        SecureLogger.d("HotWallet", "Broadcasting verified signed QR transaction on ${network.id}")
+        SecureLogger.d("HotWallet", "Broadcasting cryptographically verified signed QR on ${network.id}")
         return rpcClient.broadcastSignedTransaction(
             network = network,
             txId = envelope.txIdHex,
@@ -110,6 +112,31 @@ class HotWalletManager(
         signatureHex: String
     ): Result<BroadcastOutcome> {
         if (isLocked) return Result.failure(IllegalStateException("Wallet is locked"))
+        verifySignedTransaction(network, txId, rawDataHex, signatureHex, null)
+            .getOrElse { return Result.failure(it) }
         return rpcClient.broadcastSignedTransaction(network, txId, rawDataHex, signatureHex)
     }
+
+    private fun verifySignedTransaction(
+        network: TronNetwork,
+        txId: String,
+        rawDataHex: String,
+        signatureHex: String,
+        expectedSignerAddress: String?
+    ): Result<String> = runCatching {
+        ProductionSafety.checkBroadcastAllowed(network.isMainnet).getOrThrow()
+        val decoded = TronTransactionCodec.decodeRawData(rawDataHex).getOrThrow()
+        val computedTxId = TronTransactionCodec.computeTxId(HexUtils.hexToBytes(rawDataHex))
+        require(computedTxId.equals(txId, ignoreCase = true)) { "Broadcast transaction ID does not match raw transaction bytes" }
+        val signature = HexUtils.hexToBytes(signatureHex)
+        require(signature.size == 65) { "TRON signature must be exactly 65 bytes" }
+        val recoveredAddress = TronSigner.recoverTronAddress(HexUtils.hexToBytes(computedTxId), signature)
+            ?: throw SecurityException("Signature recovery failed")
+        require(recoveredAddress == decoded.ownerAddress) { "Signature does not belong to transaction owner" }
+        if (expectedSignerAddress != null) {
+            require(recoveredAddress == expectedSignerAddress) { "Signed QR signer address does not match recovered signer" }
+        }
+        recoveredAddress
+    }
+
 }

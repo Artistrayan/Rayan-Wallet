@@ -9,6 +9,7 @@ package com.example.security
  * - Demo/fabricated balances and debug wallets are permanently disabled.
  */
 object ProductionSafety {
+    const val isLegacyInAppSigningEnabled = false
     const val isMainnetBroadcastEnabled = false
     const val isMainnetSigningEnabled = false
     const val isRealEscrowEnabled = false

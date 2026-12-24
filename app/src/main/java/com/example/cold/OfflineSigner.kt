@@ -25,6 +25,12 @@ class OfflineSigner(
     private val signingGate: () -> Result<Unit> = { Result.success(Unit) }
 ) {
     private fun enforceAegisGate(): Result<Unit> {
+        if (!com.example.security.ProductionSafety.isLegacyInAppSigningEnabled) {
+            authManager.lockApp()
+            return Result.failure(
+                SecurityException("Legacy in-app signing is disabled. Use the separate Rayan Vault application.")
+            )
+        }
         val result = try {
             signingGate()
         } catch (error: Throwable) {
