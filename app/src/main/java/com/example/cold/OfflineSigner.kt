@@ -25,7 +25,11 @@ class OfflineSigner(
     private val signingGate: () -> Result<Unit> = { Result.success(Unit) }
 ) {
     private fun enforceAegisGate(): Result<Unit> {
-        val result = signingGate()
+        val result = try {
+            signingGate()
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
         if (result.isFailure) {
             authManager.lockApp()
             return Result.failure(result.exceptionOrNull() ?: SecurityException("AEGIS denied private-key operation"))
