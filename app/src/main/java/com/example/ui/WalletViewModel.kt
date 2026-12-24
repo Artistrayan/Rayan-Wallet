@@ -690,9 +690,10 @@ class WalletViewModel(
                     )
                     errors += validation.errors
                     warnings += validation.warnings
-                    if (decoded.contractAddress != null) {
-                        contract = decoded.contractAddress
-                        val verifiedUsdt = com.example.networking.TronNetworkConfig.isVerifiedUsdtContract(network, decoded.contractAddress)
+                    val contractAddress = decoded.contractAddress
+                    if (contractAddress != null) {
+                        contract = contractAddress
+                        val verifiedUsdt = com.example.networking.TronNetworkConfig.isVerifiedUsdtContract(network, contractAddress)
                         amountLabel = if (verifiedUsdt) {
                             "${AmountMath.formatFromBaseUnits(decoded.amountBaseUnits, 6)} USDT"
                         } else {
