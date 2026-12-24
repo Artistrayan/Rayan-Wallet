@@ -1,12 +1,20 @@
 package com.example.hot
 
-import com.example.security.LocalAuthManager
+import com.example.networking.BroadcastOutcome
+import com.example.networking.FeeEstimate
+import com.example.networking.TronNetwork
+import com.example.networking.TronNetworkConfig
 import com.example.networking.TronRpcClient
+import com.example.networking.TronTxRecord
 import com.example.qr.QrProtocol
+import com.example.security.LocalAuthManager
 import com.example.security.SecureLogger
+import com.example.walletcore.TronTransactionCodec
+import java.math.BigInteger
 
 /**
- * HotWalletManager handles the online environment (RPC, Broadcast).
+ * HotWalletManager coordinates all online operations: balances, history, fee estimation,
+ * unsigned transaction construction for Cold Wallet QR signing, and signed transaction broadcast.
  */
 class HotWalletManager(
     private val authManager: LocalAuthManager,
@@ -16,33 +24,92 @@ class HotWalletManager(
     val isLocked: Boolean
         get() = authManager.isLocked.value
 
-    suspend fun getBalance(address: String): String {
-        if (isLocked) return "Unavailable"
-        return balanceChecker.checkBalance(address)
+    suspend fun getAccountOverview(network: TronNetwork, address: String) =
+        if (isLocked) Result.failure(IllegalStateException("Wallet is locked"))
+        else balanceChecker.fetchAccountOverview(network, address)
+
+    suspend fun getHistory(network: TronNetwork, address: String): Result<List<TronTxRecord>> =
+        if (isLocked) Result.failure(IllegalStateException("Wallet is locked"))
+        else rpcClient.getTransactionHistory(network, address)
+
+    suspend fun getTransactionDetails(network: TronNetwork, txId: String): Result<TronTxRecord> =
+        if (isLocked) Result.failure(IllegalStateException("Wallet is locked"))
+        else rpcClient.getTransactionDetails(network, txId)
+
+    suspend fun estimateFee(
+        network: TronNetwork,
+        fromAddress: String,
+        toAddress: String,
+        isUsdt: Boolean
+    ): Result<FeeEstimate> =
+        if (isLocked) Result.failure(IllegalStateException("Wallet is locked"))
+        else rpcClient.estimateTransferFee(network, fromAddress, toAddress, isUsdt)
+
+    suspend fun createUnsignedTrxTransfer(
+        network: TronNetwork,
+        fromAddress: String,
+        toAddress: String,
+        amountSun: Long
+    ): Result<String> {
+        if (isLocked) return Result.failure(IllegalStateException("Wallet is locked"))
+        return rpcClient.createUnsignedTrxTransfer(network, fromAddress, toAddress, amountSun)
     }
 
-    /**
-     * Constructs a transaction but doesn't sign it. 
-     * Encodes it into a QR payload for the Cold Wallet.
-     */
-    fun createUnsignedTxQr(toAddress: String, amount: String): Result<String> {
-        if (isLocked) return Result.failure(Exception("Wallet is locked"))
-        
-        // Construct transaction hex (Pending Phase 6 RPC implementation)
-        val placeholderUnsignedTx = "UNSIGNED_$amount"
-        return Result.success(QrProtocol.encodeUnsignedTx(placeholderUnsignedTx))
+    suspend fun createUnsignedUsdtTransfer(
+        network: TronNetwork,
+        fromAddress: String,
+        toAddress: String,
+        amountBaseUnits: BigInteger,
+        feeLimitSun: Long = TronNetworkConfig.DEFAULT_TRC20_FEE_LIMIT_SUN
+    ): Result<String> {
+        if (isLocked) return Result.failure(IllegalStateException("Wallet is locked"))
+        return rpcClient.createUnsignedTrc20Transfer(
+            network = network,
+            fromAddress = fromAddress,
+            toAddress = toAddress,
+            contractAddress = network.verifiedUsdtContract,
+            amountBaseUnits = amountBaseUnits,
+            feeLimitSun = feeLimitSun
+        )
     }
 
-    /**
-     * Reads the signed QR payload from the Cold Wallet and broadcasts it.
-     */
-    suspend fun broadcastSignedQr(qrPayload: String): Result<String> {
-        if (isLocked) return Result.failure(Exception("Wallet is locked"))
+    fun exportUnsignedTxQr(network: TronNetwork, rawDataHex: String): Result<String> {
+        if (isLocked) return Result.failure(IllegalStateException("Wallet is locked"))
+        return QrProtocol.encodeUnsignedEnvelope(network.id, rawDataHex)
+    }
 
-        val signedTx = QrProtocol.parseSignedTx(qrPayload)
-            ?: return Result.failure(Exception("Invalid signed QR payload"))
+    suspend fun broadcastSignedQr(
+        network: TronNetwork,
+        qrPayload: String
+    ): Result<BroadcastOutcome> {
+        if (isLocked) return Result.failure(IllegalStateException("Wallet is locked"))
 
-        SecureLogger.d("HotWallet", "Broadcasting transaction")
-        return rpcClient.broadcastTransaction(signedTx)
+        val envelope = QrProtocol.parseSignedEnvelope(qrPayload, expectedNetworkId = network.id)
+            .getOrElse { return Result.failure(it) }
+
+        val decoded = TronTransactionCodec.decodeRawData(envelope.rawDataHex)
+            .getOrElse { return Result.failure(it) }
+
+        if (!decoded.txIdHex.equals(envelope.txIdHex, ignoreCase = true)) {
+            return Result.failure(IllegalArgumentException("Signed txID mismatch"))
+        }
+
+        SecureLogger.d("HotWallet", "Broadcasting verified signed QR transaction on ${network.id}")
+        return rpcClient.broadcastSignedTransaction(
+            network = network,
+            txId = envelope.txIdHex,
+            rawDataHex = envelope.rawDataHex,
+            signatureHex = envelope.signatureHex
+        )
+    }
+
+    suspend fun broadcastSignedTransaction(
+        network: TronNetwork,
+        txId: String,
+        rawDataHex: String,
+        signatureHex: String
+    ): Result<BroadcastOutcome> {
+        if (isLocked) return Result.failure(IllegalStateException("Wallet is locked"))
+        return rpcClient.broadcastSignedTransaction(network, txId, rawDataHex, signatureHex)
     }
 }

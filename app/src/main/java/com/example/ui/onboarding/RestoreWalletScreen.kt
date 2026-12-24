@@ -1,88 +1,126 @@
 package com.example.ui.onboarding
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavController
-import com.example.walletcore.Bip39Generator
-import com.example.security.LocalAuthManager
 import com.example.crypto.SecureMemory
+import com.example.security.LocalAuthManager
+import com.example.ui.components.GoldPrimaryButton
+import com.example.ui.components.SecurityNoticeBanner
+import com.example.ui.components.VaultTopBar
+import com.example.ui.i18n.LocalWalletStrings
+import com.example.walletcore.Bip39Generator
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RestoreWalletScreen(navController: NavController) {
-    var mnemonicInput by remember { mutableStateOf("") }
-    var showError by remember { mutableStateOf(false) }
-    
-    val context = LocalContext.current
-    val authManager = remember { LocalAuthManager(context) }
+fun RestoreWalletScreen(
+    authManager: LocalAuthManager,
+    onRestored: () -> Unit,
+    onBack: () -> Unit
+) {
+    val s = LocalWalletStrings.current
+    var inputText by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    Surface(modifier = Modifier.fillMaxSize()) {
+    val currentLastWord = remember(inputText) {
+        if (inputText.endsWith(" ")) "" else inputText.substringAfterLast(" ").trim()
+    }
+    val suggestions = remember(currentLastWord) {
+        if (currentLastWord.length >= 2) Bip39Generator.suggestWords(currentLastWord, 5) else emptyList()
+    }
+    val wordCount = remember(inputText) {
+        inputText.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.size
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = { VaultTopBar(title = s.restoreWallet, onBack = onBack) }
+    ) { padding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Restore Wallet",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold
+                text = s.restoreSubtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(16.dp))
-            
-            Text(
-                text = "Enter your Secret Recovery Phrase to restore your wallet.",
-                style = MaterialTheme.typography.bodyLarge
-            )
-            Spacer(modifier = Modifier.height(32.dp))
-            
+
             OutlinedTextField(
-                value = mnemonicInput,
-                onValueChange = { 
-                    mnemonicInput = it
-                    showError = false 
+                value = inputText,
+                onValueChange = {
+                    inputText = it.lowercase()
+                    errorMessage = null
                 },
-                label = { Text("Recovery Phrase (12-24 words)") },
-                modifier = Modifier.fillMaxWidth().height(150.dp),
-                isError = showError,
-                maxLines = 5
+                label = { Text(if (s.isPersian) "عبارت بازیابی ($wordCount کلمه)" else "Recovery Phrase ($wordCount words)") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 140.dp)
+                    .testTag("restore_mnemonic_input"),
+                maxLines = 6,
+                isError = errorMessage != null
             )
-            
-            if (showError) {
-                Text(
-                    text = "Invalid recovery phrase. Please check your spelling.",
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.align(Alignment.Start).padding(top = 4.dp)
-                )
-            }
-            
-            Spacer(modifier = Modifier.height(32.dp))
-            
-            Button(
-                onClick = {
-                    val chars = mnemonicInput.trim().toCharArray()
-                    if (Bip39Generator.validateMnemonic(chars)) {
-                        val seed = Bip39Generator.mnemonicToSeed(chars)
-                        authManager.setTemporarySeed(seed)
-                        SecureMemory.clear(chars)
-                        // Clear input from memory
-                        mnemonicInput = ""
-                        navController.navigate("pin_setup") {
-                            popUpTo("onboarding") { inclusive = true }
-                        }
-                    } else {
-                        showError = true
+
+            if (suggestions.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    suggestions.forEach { suggestion ->
+                        AssistChip(
+                            onClick = {
+                                val prefix = inputText.substringBeforeLast(" ", missingDelimiterValue = "")
+                                inputText = if (prefix.isEmpty() || !inputText.contains(" ")) {
+                                    "$suggestion "
+                                } else {
+                                    "$prefix $suggestion "
+                                }
+                            },
+                            label = { Text(suggestion) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
                     }
-                },
-                modifier = Modifier.fillMaxWidth().height(56.dp)
-            ) {
-                Text("Restore")
+                }
             }
+
+            errorMessage?.let {
+                SecurityNoticeBanner(text = it, isCritical = true)
+            }
+
+            GoldPrimaryButton(
+                text = s.continueBtn,
+                enabled = wordCount in listOf(12, 15, 18, 21, 24),
+                modifier = Modifier.testTag("restore_confirm_button"),
+                onClick = {
+                    val chars = inputText.trim().toCharArray()
+                    try {
+                        if (!Bip39Generator.validateMnemonic(chars)) {
+                            errorMessage = s.invalidMnemonicError
+                        } else {
+                            val seed = Bip39Generator.mnemonicToSeed(chars)
+                            authManager.setTemporarySeed(seed)
+                            authManager.setTemporaryMnemonic(chars)
+                            authManager.setBackupVerified(true)
+                            SecureMemory.clear(seed)
+                            inputText = ""
+                            onRestored()
+                        }
+                    } finally {
+                        SecureMemory.clear(chars)
+                    }
+                }
+            )
         }
     }
 }

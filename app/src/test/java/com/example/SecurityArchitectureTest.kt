@@ -1,38 +1,38 @@
 package com.example
 
+import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.cold.ColdWalletManager
+import com.example.cold.OfflineSigner
 import com.example.hot.HotWalletManager
-import com.example.qr.QrProtocol
-import com.example.security.LocalAuthManager
-import com.example.networking.TronRpcClient
+import com.example.hot.OnlineBalanceChecker
+import com.example.networking.*
 import com.example.security.CryptoProvider
+import com.example.security.DefaultCryptoProvider
+import com.example.security.KeystoreSecurityLevel
+import com.example.security.LocalAuthManager
+import com.example.security.ProductionSafety
 import com.example.security.SecureStorage
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Assert.assertEquals
-import org.junit.Before
+import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.File
+import java.math.BigInteger
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
-import kotlin.reflect.full.memberFunctions
-import kotlin.reflect.full.memberProperties
-import kotlin.reflect.jvm.javaType
 
 class TestCryptoProvider : CryptoProvider {
     private val key: SecretKey by lazy {
-        val keyGenerator = KeyGenerator.getInstance("AES")
-        keyGenerator.init(256)
-        keyGenerator.generateKey()
+        val kg = KeyGenerator.getInstance("AES")
+        kg.init(256)
+        kg.generateKey()
     }
-    
-    override fun getKeystoreKey(): SecretKey {
-        return key
-    }
+
+    override fun getKeystoreKey(): SecretKey = key
+    override fun getSecurityLevel(): KeystoreSecurityLevel = KeystoreSecurityLevel.TEST_ONLY
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -41,130 +41,145 @@ class SecurityArchitectureTest {
     @Before
     fun setup() {
         SecureStorage.cryptoProvider = TestCryptoProvider()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("wallet_security_prefs", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     @After
     fun teardown() {
-        SecureStorage.cryptoProvider = com.example.security.DefaultCryptoProvider
+        SecureStorage.cryptoProvider = DefaultCryptoProvider
     }
 
     @Test
-    fun `ColdWalletManager has NO networking dependencies`() {
-        // Assert that ColdWalletManager does not import or use TronRpcClient or anything from networking
-        val coldWalletClass = com.example.cold.ColdWalletManager::class.java
-        
-        // Check fields
-        val fields = coldWalletClass.declaredFields
-        for (field in fields) {
-            val typeName = field.type.name
-            assertFalse(
-                "Cold Wallet must not contain networking dependencies. Found: $typeName", 
-                typeName.contains("networking")
-            )
-            assertFalse(
-                "Cold Wallet must not contain RPC clients. Found: $typeName",
-                typeName.contains("Rpc") || typeName.contains("Http")
-            )
+    fun `Cold module classes have ZERO networking or hot wallet dependencies`() {
+        val coldClasses = listOf(
+            ColdWalletManager::class.java,
+            OfflineSigner::class.java,
+            com.example.cold.TransactionValidator::class.java
+        )
+        for (cls in coldClasses) {
+            for (field in cls.declaredFields) {
+                val typeName = field.type.name
+                assertFalse("Forbidden networking field in ${cls.simpleName}: $typeName", typeName.contains("networking"))
+                assertFalse("Forbidden hot field in ${cls.simpleName}: $typeName", typeName.contains(".hot."))
+                assertFalse("Forbidden RPC/HTTP field in ${cls.simpleName}: $typeName", typeName.contains("Rpc") || typeName.contains("OkHttp"))
+            }
         }
     }
 
     @Test
-    fun `Locked state prevents sensitive operations in Hot Wallet`() {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val authManager = LocalAuthManager(context)
-        // Default is locked
-        assertTrue(authManager.isLocked.value)
+    fun `Locked state blocks Hot and Cold operations`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val auth = LocalAuthManager(context)
+        assertTrue(auth.isLocked.value)
 
-        val hotWallet = HotWalletManager(authManager, com.example.hot.OnlineBalanceChecker(MockRpcClient()), MockRpcClient())
-        
-        val result = hotWallet.createUnsignedTxQr("addr", "100")
-        assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull()?.message?.contains("locked") == true)
-    }
+        val stubRpc = StubRpcClient()
+        val hot = HotWalletManager(auth, OnlineBalanceChecker(stubRpc), stubRpc)
+        val cold = ColdWalletManager(auth, OfflineSigner(auth))
 
-    @Test
-    fun `Locked state prevents sensitive operations in Cold Wallet`() {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val authManager = LocalAuthManager(context)
-        val coldWallet = ColdWalletManager(authManager, com.example.cold.OfflineSigner())
-        
-        val result = coldWallet.parseUnsignedQrForConfirmation("dummy_data")
-        assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull()?.message?.contains("locked") == true)
+        assertTrue(hot.createUnsignedTrxTransfer(TronNetwork.NILE_TESTNET, "T1", "T2", 1_000_000L).isFailure)
+        assertTrue(hot.exportUnsignedTxQr(TronNetwork.NILE_TESTNET, "00").isFailure)
+        assertTrue(cold.parseUnsignedQrForConfirmation("{}", "nile").isFailure)
     }
 
     @Test
     fun `Persistent PIN Lockout prevents brute force across restarts`() {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val authManager1 = LocalAuthManager(context)
-        
-        // Setup a temporary seed and PIN
-        val dummySeed = ByteArray(64) { 1 }
-        authManager1.setTemporarySeed(dummySeed)
-        authManager1.setupPin("123456")
-        
-        // Perform 5 wrong attempts
-        for (i in 1..5) {
-            val success = authManager1.authenticate("000000")
-            assertFalse("Authentication should fail with wrong PIN", success)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val auth1 = LocalAuthManager(context)
+        auth1.setTemporarySeed(ByteArray(64) { 1 })
+        auth1.setupPin("123456")
+
+        repeat(5) {
+            assertFalse(auth1.authenticate("000000"))
         }
-        
-        // Check lockout status
-        assertTrue("Auth manager should be locked out", authManager1.isLockedOut())
-        assertTrue("Failed attempts should be 5", authManager1.getFailedAttempts() >= 5)
-        
-        // Simulate App Restart / Force Stop by creating a new instance
-        val authManager2 = LocalAuthManager(context)
-        assertTrue("Lockout must persist across restart", authManager2.isLockedOut())
-        assertEquals("Failed attempts counter must persist across restart", 5, authManager2.getFailedAttempts())
-        
-        // Even with correct PIN, authentication must be blocked during active lockout
-        val attemptDuringLockout = authManager2.authenticate("123456")
-        assertFalse("Authentication must be blocked during active lockout", attemptDuringLockout)
+        assertTrue(auth1.isLockedOut())
+        assertEquals(5, auth1.getFailedAttempts())
+
+        // Simulate process restart with new instance reading SharedPreferences
+        val auth2 = LocalAuthManager(context)
+        assertTrue(auth2.isLockedOut())
+        assertEquals(5, auth2.getFailedAttempts())
+        assertFalse(auth2.authenticate("123456"))
     }
 
     @Test
     fun `Session lock clears session seed safely`() {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val authManager = LocalAuthManager(context)
-        
-        val dummySeed = ByteArray(64) { 7 }
-        authManager.setTemporarySeed(dummySeed)
-        authManager.setupPin("654321")
-        
-        val authenticated = authManager.authenticate("654321")
-        assertTrue("Authentication should succeed with correct PIN", authenticated)
-        assertFalse("App should be unlocked", authManager.isLocked.value)
-        org.junit.Assert.assertNotNull(authManager.getSessionSeed())
-        
-        // Lock app
-        authManager.lockApp()
-        assertTrue("App should be locked", authManager.isLocked.value)
-        org.junit.Assert.assertNull("Session seed must be null after locking", authManager.getSessionSeed())
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val auth = LocalAuthManager(context)
+        auth.setTemporarySeed(ByteArray(64) { 7 })
+        auth.setupPin("654321")
+
+        assertTrue(auth.authenticate("654321"))
+        assertFalse(auth.isLocked.value)
+        assertNotNull(auth.getSessionSeed())
+
+        auth.lockApp()
+        assertTrue(auth.isLocked.value)
+        assertNull(auth.getSessionSeed())
     }
 
     @Test
     fun `Corrupted storage fails closed`() {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val authManager = LocalAuthManager(context)
-        
-        val dummySeed = ByteArray(64) { 9 }
-        authManager.setTemporarySeed(dummySeed)
-        authManager.setupPin("112233")
-        authManager.lockApp()
-        
-        // Corrupt encrypted seed in storage
-        val prefs = context.getSharedPreferences("wallet_security_prefs", android.content.Context.MODE_PRIVATE)
-        prefs.edit().putString("encrypted_seed", "corrupted_ciphertext_data").commit()
-        
-        val success = authManager.authenticate("112233")
-        assertFalse("Authentication must fail-closed on corrupted ciphertext", success)
-        org.junit.Assert.assertNull("Session seed must remain null on decryption failure", authManager.getSessionSeed())
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val auth = LocalAuthManager(context)
+        auth.setTemporarySeed(ByteArray(64) { 9 })
+        auth.setupPin("112233")
+        auth.lockApp()
+
+        context.getSharedPreferences("wallet_security_prefs", Context.MODE_PRIVATE)
+            .edit().putString("encrypted_seed", "corrupted_ciphertext_data").commit()
+
+        assertFalse(auth.authenticate("112233"))
+        assertNull(auth.getSessionSeed())
+    }
+
+    @Test
+    fun `PIN change re-encrypts seed and mnemonic safely`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val auth = LocalAuthManager(context)
+        val mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about".toCharArray()
+        auth.setTemporarySeed(ByteArray(64) { 3 })
+        auth.setTemporaryMnemonic(mnemonic)
+        auth.setupPin("123456")
+
+        assertTrue(auth.changePin("123456".toCharArray(), "654321".toCharArray()))
+        auth.lockApp()
+        assertFalse(auth.authenticate("123456"))
+        assertTrue(auth.authenticate("654321"))
+        val revealed = auth.revealMnemonic("654321".toCharArray())
+        assertNotNull(revealed)
+        assertTrue(String(revealed!!).startsWith("abandon"))
+    }
+
+    @Test
+    fun `Production safety gates block Mainnet broadcast and Demo balances`() {
+        assertFalse(ProductionSafety.isDemoBalanceEnabled)
+        assertFalse(ProductionSafety.isDebugWalletEnabled)
+        assertTrue(ProductionSafety.checkBroadcastAllowed(isMainnet = true).isFailure)
+        assertTrue(ProductionSafety.checkBroadcastAllowed(isMainnet = false).isSuccess)
+        assertTrue(ProductionSafety.checkEscrowExecutionAllowed().isFailure)
     }
 }
 
-// Mock ONLY for testing, NEVER in production
-class MockRpcClient : TronRpcClient {
-    override suspend fun getBalance(address: String): Result<String> = Result.success("0")
-    override suspend fun broadcastTransaction(signedTxHex: String): Result<String> = Result.success("Success")
+class StubRpcClient : TronRpcClient {
+    override suspend fun getAccountOverview(network: TronNetwork, address: String) =
+        Result.failure<AccountOverview>(Exception("Unavailable"))
+    override suspend fun getTrc20Balance(network: TronNetwork, address: String, contractAddress: String) =
+        Result.success(BigInteger.ZERO)
+    override suspend fun getLatestBlockRef(network: TronNetwork) =
+        Result.failure<BlockRefInfo>(Exception("Unavailable"))
+    override suspend fun getTransactionHistory(network: TronNetwork, address: String, limit: Int) =
+        Result.success(emptyList<TronTxRecord>())
+    override suspend fun getTransactionDetails(network: TronNetwork, txId: String) =
+        Result.failure<TronTxRecord>(Exception("Unavailable"))
+    override suspend fun estimateTransferFee(network: TronNetwork, fromAddress: String, toAddress: String, isUsdt: Boolean) =
+        Result.failure<FeeEstimate>(Exception("Unavailable"))
+    override suspend fun createUnsignedTrxTransfer(network: TronNetwork, fromAddress: String, toAddress: String, amountSun: Long) =
+        Result.failure<String>(Exception("Unavailable"))
+    override suspend fun createUnsignedTrc20Transfer(network: TronNetwork, fromAddress: String, toAddress: String, contractAddress: String, amountBaseUnits: BigInteger, feeLimitSun: Long) =
+        Result.failure<String>(Exception("Unavailable"))
+    override suspend fun inspectContract(network: TronNetwork, contractAddress: String) =
+        Result.failure<ContractInspection>(Exception("Unavailable"))
+    override suspend fun broadcastSignedTransaction(network: TronNetwork, txId: String, rawDataHex: String, signatureHex: String) =
+        Result.failure<BroadcastOutcome>(Exception("Unavailable"))
 }

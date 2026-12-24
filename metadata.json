@@ -1,6 +1,6 @@
 {
-  "name": "V.Live Wallet",
-  "description": "Secure Non-Custodial TRON/USDT Wallet",
-  "requestFramePermissions": [],
+  "name": "Rayan Wallet",
+  "description": "Production-grade non-custodial TRON & USDT TRC20 cryptocurrency wallet",
+  "requestFramePermissions": ["android.permission.INTERNET"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -1,3 +1,5 @@
 <resources>
-    <string name="app_name">V.Live Wallet</string>
+    <string name="app_name">Rayan Wallet</string>
+    <string name="app_tagline">Non-Custodial TRON &amp; USDT Vault</string>
+    <string name="security_flag_enabled">Screenshot protection active</string>
 </resources>

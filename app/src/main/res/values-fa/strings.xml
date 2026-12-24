@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Rayan Wallet</string>
+    <string name="app_tagline">کیف پول غیرحضانتی TRON و USDT</string>
+    <string name="security_flag_enabled">محافظت از اسکرین‌شات فعال است</string>
+</resources>

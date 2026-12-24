@@ -1,21 +1,38 @@
 package com.example.security
 
 /**
- * Production Safety Gate.
- * Enforces disabled states for Mainnet and Real transfers until Phase 4 is verified.
+ * Production Release Safety Gates.
+ *
+ * Non-custodial financial safety policy:
+ * - Mainnet broadcasting and real Escrow transactions remain disabled by default
+ *   until formal security review, live testnet verification, and contract audit pass.
+ * - Demo/fabricated balances and debug wallets are permanently disabled.
  */
 object ProductionSafety {
-    const val isMainnetEnabled = false
-    const val isRealTransferEnabled = false
+    const val isMainnetBroadcastEnabled = false
+    const val isRealEscrowEnabled = false
     const val isDebugWalletEnabled = false
     const val isDemoBalanceEnabled = false
 
-    fun checkSafetyForBroadcast() {
-        if (!isMainnetEnabled) {
-            throw IllegalStateException("Mainnet broadcast is currently disabled for security reasons.")
+    fun checkBroadcastAllowed(isMainnet: Boolean): Result<Unit> {
+        if (isMainnet && !isMainnetBroadcastEnabled) {
+            return Result.failure(
+                IllegalStateException(
+                    "Mainnet broadcast is gated pending release verification. Switch to Nile Testnet."
+                )
+            )
         }
-        if (!isRealTransferEnabled) {
-            throw IllegalStateException("Real transfers are currently disabled for security reasons.")
+        return Result.success(Unit)
+    }
+
+    fun checkEscrowExecutionAllowed(): Result<Unit> {
+        if (!isRealEscrowEnabled) {
+            return Result.failure(
+                IllegalStateException(
+                    "Live escrow transactions are gated until the audited Escrow contract is deployed and verified."
+                )
+            )
         }
+        return Result.success(Unit)
     }
 }

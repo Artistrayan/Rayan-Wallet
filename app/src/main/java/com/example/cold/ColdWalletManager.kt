@@ -1,53 +1,101 @@
 package com.example.cold
 
-import com.example.security.LocalAuthManager
+import com.example.qr.InMemoryReplayNonceStore
 import com.example.qr.QrProtocol
+import com.example.qr.ReplayNonceStore
+import com.example.qr.UnsignedQrEnvelope
+import com.example.security.LocalAuthManager
 import com.example.security.SecureLogger
+import com.example.walletcore.DecodedTronTransaction
+import com.example.walletcore.TronTransactionCodec
+
+data class ColdReviewPackage(
+    val envelope: UnsignedQrEnvelope,
+    val decodedTx: DecodedTronTransaction,
+    val validation: TransactionValidationReport
+)
 
 /**
- * ColdWalletManager handles the offline signing environment.
- * CRITICAL RULE: No network dependencies allowed here.
+ * ColdWalletManager owns the air-gapped signing workflow.
+ * CRITICAL ISOLATION RULE: ZERO imports from com.example.networking or com.example.hot.
  */
 class ColdWalletManager(
     private val authManager: LocalAuthManager,
-    private val offlineSigner: OfflineSigner
+    private val offlineSigner: OfflineSigner,
+    private val replayStore: ReplayNonceStore = InMemoryReplayNonceStore()
 ) {
     val isLocked: Boolean
         get() = authManager.isLocked.value
 
-    /**
-     * Processes a QR payload from the Hot Wallet.
-     * Parses and returns the decoded transaction details for the user to confirm.
-     * Does NOT sign it yet.
-     */
-    fun parseUnsignedQrForConfirmation(qrPayload: String): Result<String> {
+    fun parseUnsignedQrForConfirmation(
+        qrPayload: String,
+        expectedNetworkId: String,
+        expectedSignerAddress: String? = null
+    ): Result<ColdReviewPackage> {
         if (isLocked) {
-            SecureLogger.w("ColdWallet", "Attempted to process QR while locked")
-            return Result.failure(Exception("Wallet is locked"))
+            SecureLogger.w("ColdWallet", "Rejected QR processing while wallet is locked")
+            return Result.failure(IllegalStateException("Wallet is locked"))
         }
 
-        val unsignedTx = QrProtocol.parseUnsignedTx(qrPayload)
-            ?: return Result.failure(Exception("Invalid QR payload or version"))
+        val envelope = QrProtocol.parseUnsignedEnvelope(
+            qrPayload = qrPayload,
+            expectedNetworkId = expectedNetworkId,
+            replayStore = replayStore
+        ).getOrElse { return Result.failure(it) }
 
-        if (!TransactionValidator.validate(unsignedTx)) {
-            return Result.failure(Exception("Transaction validation failed (e.g. Expired, Wrong Network)"))
+        val decoded = TronTransactionCodec.decodeRawData(envelope.rawDataHex)
+            .getOrElse { return Result.failure(it) }
+
+        if (!decoded.txIdHex.equals(envelope.txIdHex, ignoreCase = true)) {
+            return Result.failure(IllegalArgumentException("Decoded txID mismatch"))
         }
-        
-        // In a real app, this returns a structured object:
-        // { From: ..., To: ..., Asset: USDT, Amount: ..., Network: TRON, Fee Limit: ... }
-        // For now, we return the placeholder payload string for UI display.
-        return Result.success(unsignedTx)
+
+        val validation = TransactionValidator.validate(
+            tx = decoded,
+            expectedNetworkId = expectedNetworkId,
+            expectedSignerAddress = expectedSignerAddress
+        )
+        if (!validation.isValid) {
+            return Result.failure(IllegalArgumentException(validation.errors.joinToString("; ")))
+        }
+
+        return Result.success(ColdReviewPackage(envelope, decoded, validation))
     }
 
     /**
-     * Signs the transaction AFTER user explicitly confirms on the UI.
+     * Signs an explicitly user-confirmed transaction package, marks its nonce & txID as seen
+     * for anti-replay protection, and exports a signed QR envelope.
      */
-    fun signConfirmedTransaction(unsignedTx: String): Result<String> {
-        if (isLocked) return Result.failure(Exception("Wallet is locked"))
-        
-        val signResult = offlineSigner.signTransaction(unsignedTx)
-        return signResult.map { signedTx ->
-            QrProtocol.encodeSignedTx(signedTx)
+    fun signConfirmedPackage(
+        reviewPackage: ColdReviewPackage,
+        addressIndex: Int = 0
+    ): Result<String> {
+        if (isLocked) {
+            return Result.failure(IllegalStateException("Wallet is locked"))
         }
+
+        if (replayStore.hasSeen(reviewPackage.envelope.nonce, reviewPackage.envelope.txIdHex)) {
+            return Result.failure(IllegalStateException("Replay blocked: transaction already signed"))
+        }
+
+        val signed = offlineSigner.signDecodedTransaction(
+            rawDataHex = reviewPackage.envelope.rawDataHex,
+            addressIndex = addressIndex
+        ).getOrElse { return Result.failure(it) }
+
+        replayStore.markSeen(
+            nonce = reviewPackage.envelope.nonce,
+            txId = reviewPackage.envelope.txIdHex,
+            timestampMillis = System.currentTimeMillis()
+        )
+
+        return QrProtocol.encodeSignedEnvelope(
+            networkId = reviewPackage.envelope.networkId,
+            txIdHex = signed.txIdHex,
+            rawDataHex = signed.rawDataHex,
+            signatureHex = signed.signatureHex,
+            signerAddress = signed.signerAddress,
+            nonce = reviewPackage.envelope.nonce
+        )
     }
 }
